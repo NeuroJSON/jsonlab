@@ -380,7 +380,9 @@ if cc == '#'
         [val, pos] = parse_number(pos, opt);
         count = double(val);
     end
-    if pos <= inputlen
+    % a typed array's payload starts right after its count: a first byte
+    % 0x4E there is data (78 as uint8), not the no-op marker N
+    if pos <= inputlen && isempty(type)
         [cc, pos] = skip_markers(pos, opt);
     end
 end

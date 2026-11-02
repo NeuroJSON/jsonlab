@@ -590,6 +590,11 @@ if (ismember('bjsoa', tests) && hasContainersMap)
     test_jsonlab('SOA 2D array roundtrip', @savejson, ...
                  isequaln(s1, loadbj(savebj('', s1))), '[true]');
 
+    % a typed array's first byte 0x4E (78) is data, not the no-op marker N
+    s1 = {uint8([78 1]), struct('a', 1), int8(78), [78 12 22 64]};
+    test_jsonlab('typed array starting with byte N roundtrip', @savejson, ...
+                 isequaln(s1, loadbj(savebj('', s1))), '[true]');
+
     if (exist('istable'))
         % Table SOA roundtrip - loadbj returns struct array
         t1 = table(uint8('AB')', uint8('CD')', [true; false], 'VariableNames', {'x', 'id', 'flag'});
