@@ -224,6 +224,49 @@ N_ArrayChunks = opt.N_ArrayChunks_;
 N_TableIndex = opt.N_TableIndex_;
 N_TableSortOrder = opt.N_TableSortOrder_;
 
+%% an array whose payload is kept in a file beside the document
+%
+% A large dataset writes the header here and a _DataLink_ where the bytes
+% would be, so the test below -- which wants a payload that is not a struct
+% -- passes such an array over, and the link inside it was then resolved on
+% its own: the bytes arrived in the payload field with nothing left to
+% inflate them, and the array stayed a struct of its own header.  Fetched
+% here instead, before that test, so that an array kept in a file decodes
+% exactly as one kept in the document does.  Only with MaxLinkLevel, which
+% is what says a fetch is wanted at all.
+if (opt.maxlinklevel_ > 0 && isfield(data, N_ArrayType))
+    linked = cell(len, 1);
+    gotlink = false;
+    for j = 1:len
+        for payload = {N_ArrayZipData, N_ArrayData}
+            pname = payload{1};
+            if (isfield(data, pname) && isstruct(data(j).(pname)) && ...
+                isfield(data(j).(pname), opt.N_DataLink_))
+                if (opt.recursive_ == 1 && ~isstruct(newdata(j).(pname)))
+                    % the walk over the subfields above has already fetched
+                    % it; asking again would be a second read of the file
+                    linked{j} = newdata(j).(pname);
+                else
+                    linked{j} = jdatadecode(data(j).(pname), opt);
+                end
+                gotlink = gotlink || ~isstruct(linked{j});
+            end
+        end
+    end
+    if (gotlink)
+        % The file holds the array, not the bytes of it, so this header has
+        % nothing left to unpack: the linked value is the array.  Assigned
+        % here and left to fall through -- the test below wants a payload
+        % that is not a struct and so passes this array over, which is what
+        % used to leave the fetched bytes sitting in the payload field with
+        % nothing to inflate them.
+        newdata = linked;
+        if (len == 1)
+            newdata = newdata{1};
+        end
+    end
+end
+
 %% handle array data
 if (isfield(data, N_ArrayType) && (isfield(data, N_ArrayData) || (isfield(data, N_ArrayZipData) && ~isstruct(data.(N_ArrayZipData)))))
     newdata = cell(len, 1);
@@ -849,7 +892,7 @@ if (opt.maxlinklevel_ > 0 && isfield(data, N_DataLink))
             if (exist(fname, 'file'))
                 opt.maxlinklevel_ = opt.maxlinklevel_ - 1;
                 if (~isempty(ref.jsonpath))
-                    newdata = jsonpath(newdata, ref.jsonpath);
+                    newdata = linkeddata_(newdata, ref.jsonpath);
                 end
             end
         end
@@ -863,6 +906,43 @@ if (isfield(data, N_DataSchema) && ~isempty(data.(N_DataSchema)))
         newdata = jdict(newdata);
     end
     newdata.setschema(data.(N_DataSchema));
+end
+
+end
+
+%% -------------------------------------------------------------------------
+function val = linkeddata_(data, jpath)
+%
+% Take the linked data out of the file jdlink has just fetched.
+%
+% A _DataLink_ with a path names the place in the *document* that the file
+% fills in:
+%
+%     ...&file=mesh.bmsh:$.MeshNode._ArrayZipData_
+%
+% and what the file has at that place is not the payload but the array
+% itself -- one step up, at $.MeshNode.  A .bmsh is BJData, where a typed
+% array is a native thing and not a _ArrayZipData_ annotation at all, so the
+% last step of that path exists in no copy of the file, decoded or raw.
+% Asking for it as written raised "json path segment _ArrayZipData_ can not
+% be found in the input object", and the error took the whole document's
+% decoding with it: a dataset whose arrays live in files beside it came back
+% as a struct of _Array*_ headers.
+%
+% So the payload's own step comes off, and the path as written is tried only
+% if what is left finds nothing -- for a file that does carry the raw
+% payload at that path.
+%
+trimmed = regexprep(jpath, '\.(_ArrayZipData_|_ArrayData_|_ByteStream_)$', '');
+if (strcmp(trimmed, jpath))
+    val = jsonpath(data, jpath);
+    return
+end
+
+try
+    val = jsonpath(data, trimmed);
+catch
+    val = jsonpath(data, jpath);
 end
 
 end
