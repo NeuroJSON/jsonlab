@@ -270,21 +270,19 @@ next_nonws = opt.next_nonws_;
 
 while pos <= inputlen
     % Inline next_char
-    w1 = pos;
     pos = next_nonws(pos);
-    w1 = pos - w1;
     cc = inputstr(pos);
 
     switch cc
         case '{'
             if needmmap
-                mmap{end + 1} = {opt.jsonpath_, [pos, 0, w1]};
+                mmap{end + 1} = {opt.jsonpath_, [pos, 0, mmap_before(inputstr, pos)]};
                 [data{jsoncount}, pos, index_esc, newmmap] = parse_object(inputstr, pos, esc, index_esc, opt);
                 if (pos < 0)
                     opt.usemap = 1;
                     [data{jsoncount}, pos, index_esc, newmmap] = parse_object(inputstr, -pos, esc, index_esc, opt);
                 end
-                mmap{end}{2}(2) = pos - mmap{end}{2}(1);
+                mmap{end}{2}(2) = mmap_length(inputstr, mmap{end}{2}(1), pos);
                 mmap = [mmap(:); newmmap(:)];
             else
                 [data{jsoncount}, pos, index_esc] = parse_object(inputstr, pos, esc, index_esc, opt);
@@ -295,9 +293,9 @@ while pos <= inputlen
             end
         case '['
             if needmmap
-                mmap{end + 1} = {opt.jsonpath_, [pos, 0, w1]};
+                mmap{end + 1} = {opt.jsonpath_, [pos, 0, mmap_before(inputstr, pos)]};
                 [data{jsoncount}, pos, index_esc, newmmap] = parse_array(inputstr, pos, esc, index_esc, opt);
-                mmap{end}{2}(2) = pos - mmap{end}{2}(1);
+                mmap{end}{2}(2) = mmap_length(inputstr, mmap{end}{2}(1), pos);
                 mmap = [mmap(:); newmmap(:)];
             else
                 [data{jsoncount}, pos, index_esc] = parse_array(inputstr, pos, esc, index_esc, opt);
@@ -446,14 +444,13 @@ if cc ~= ']'
     catch
     end
     if isempty(endpos) || pos ~= endpos
-        w2 = 0;
         while 1
             opt.arraydepth_ = arraydepth + 1;
             if needmmap
                 opt.jsonpath_ = [origpath sprintf('[%d]', length(object))];
-                mmap{end + 1} = {opt.jsonpath_, [pos, 0, w2]};
+                mmap{end + 1} = {opt.jsonpath_, [pos, 0, mmap_before(inputstr, pos)]};
                 [val, pos, index_esc, newmmap] = parse_value(inputstr, pos, esc, index_esc, opt);
-                mmap{end}{2}(2) = pos - mmap{end}{2}(1);
+                mmap{end}{2}(2) = mmap_length(inputstr, mmap{end}{2}(1), pos);
                 mmap = [mmap(:); newmmap(:)];
             else
                 [val, pos, index_esc] = parse_value(inputstr, pos, esc, index_esc, opt);
@@ -472,11 +469,9 @@ if cc ~= ']'
             end
             % Inline parse_char for ','
             pos = pos + 1;
-            w2 = pos;
             if pos <= inputlen
                 pos = next_nonws(pos);
             end
-            w2 = pos - w2;
         end
     end
 end
@@ -755,7 +750,7 @@ if cc ~= '}'
             opt.jsonpath_ = [origpath, '.', str];
             mmap{end + 1} = {opt.jsonpath_, [pos, 0, w2]};
             [val, pos, index_esc, newmmap] = parse_value(inputstr, pos, esc, index_esc, opt);
-            mmap{end}{2}(2) = pos - mmap{end}{2}(1);
+            mmap{end}{2}(2) = mmap_length(inputstr, mmap{end}{2}(1), pos);
             mmap = [mmap(:); newmmap(:)];
         else
             [val, pos, index_esc] = parse_value(inputstr, pos, esc, index_esc, opt);
@@ -799,6 +794,29 @@ pos = pos + 1;
 if pos <= inputlen
     pos = next_nonws(pos);
 end
+
+%% -------------------------------------------------------------------------
+
+function w = mmap_before(inputstr, pos)
+% the JSON-Mmap white space before a value starting at pos: the white-space bytes right before it
+% (after the '[' or ',' of a list item, or before a root), as for an object member after its ':'
+w = 0;
+while pos - w > 1 && (inputstr(pos - w - 1) == ' ' || inputstr(pos - w - 1) == sprintf('\t') || ...
+                      inputstr(pos - w - 1) == sprintf('\n') || inputstr(pos - w - 1) == sprintf('\r'))
+    w = w + 1;
+end
+
+%% -------------------------------------------------------------------------
+
+function len = mmap_length(inputstr, startpos, pos)
+% the JSON-Mmap length of a value that starts at startpos and was parsed up to pos: from its first
+% to its last significant byte; the white space after it (which the parser moves past) is not part
+% of it (JSON-Mmap Specification, Locator vector)
+e = min(pos, length(inputstr) + 1) - 1;
+while e >= startpos && (inputstr(e) == ' ' || inputstr(e) == sprintf('\t') || inputstr(e) == sprintf('\n') || inputstr(e) == sprintf('\r'))
+    e = e - 1;
+end
+len = e - startpos + 1;
 
 %% -------------------------------------------------------------------------
 

@@ -1443,7 +1443,7 @@ if (ismember('jmap', tests))
     test_jsonlab('mmapexclude option', @savejson, loadjson('[[1,2,3],{"a":[4,5]}]', 'mmaponly', 1, 'mmapexclude', {'[0]', '[1]', '[2]'}), ...
                  '[["$",[1,21]]]', 'compact', 1);
     test_jsonlab('json with indentation', @savejson, loadjson(savejson({[1, 2, 3], struct('a', [4, 5])}), 'mmaponly', 1, 'mmapinclude', '.a'), ...
-                 '[["$[1].a",[22,7]]]', 'compact', 1);
+                 '[["$[1].a",[22,5]]]', 'compact', 1);  % "[4,5]": the newline and tab after it are not part of it
 end
 
 %%
