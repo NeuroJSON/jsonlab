@@ -67,6 +67,10 @@ function [data, mmap] = loadbj(fname, varargin)
 %                         returned mmap will be filtered by removing
 %                         entries containing any one of the string patterns
 %                         provided in a cell
+%           Backend ['auto'|'mex'|'m']: 'auto' uses the compiled jdi MEX
+%                         backend (from the jdi library) when it is on the
+%                         path and handles the options, else this file's
+%                         code; 'mex' requires jdi; 'm' never uses it
 %
 % output:
 %      dat: a cell array, where {...} blocks are converted into cell arrays,
@@ -96,6 +100,28 @@ function [data, mmap] = loadbj(fname, varargin)
 %
 
 opt = varargin2struct(varargin{:});
+
+% the compiled backend (the jdi MEX file, from the jdi library) when it is on the path: the same result,
+% much faster; options it does not handle, and any error, fall back to the code below
+backend = lower(jsonopt('Backend', 'auto', opt));
+if (~strcmp(backend, 'm') && exist('jdi', 'file') == 3 && ...
+    ~(ischar(fname) && all(fname < 128) && ~isempty(regexpi(fname, '^\s*(http|https|ftp|file)://', 'once'))))
+    try
+        if (nargout > 1)
+            [data, needdecode, mmap] = jdi('loadbj', fname, opt);   % with the JSON-Mmap table
+        else
+            [data, needdecode] = jdi('loadbj', fname, opt);
+        end
+        if (needdecode && jsonopt('JDataDecode', 1, opt) == 1)
+            data = jdatadecode(data, 'Base64', 0, 'Recursive', 1, varargin{:});
+        end
+        return
+    catch err
+        if (strcmp(backend, 'mex'))
+            rethrow(err);
+        end
+    end
+end
 
 if (length(fname) < 4096 && exist(fname, 'file') && ~exist(fname, 'dir'))
     fid = fopen(fname, 'rb');

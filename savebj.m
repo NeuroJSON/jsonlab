@@ -118,6 +118,10 @@ function output = savebj(rootname, obj, varargin)
 %                         of unique strings to total records is below this
 %                         threshold, use dictionary encoding; otherwise use
 %                         fixed-length or offset-table encoding.
+%          Backend ['auto'|'mex'|'m']: 'auto' uses the compiled jdi MEX
+%                         backend (from the jdi library) when it is on the
+%                         path and handles the options, else this file's
+%                         code; 'mex' requires jdi; 'm' never uses it
 %          KeepType [0|1]: if set to 1, use the original data type to store
 %                         integers instead of converting to the integer type
 %                         of the minimum length without losing accuracy (default)
@@ -177,6 +181,28 @@ if (length(varargin) == 1 && ischar(varargin{1}))
     opt = struct('filename', varargin{1});
 else
     opt = varargin2struct(varargin{:});
+end
+
+% the compiled backend (the jdi MEX file, from the jdi library) when it is on the path: the same bytes,
+% much faster; options and values it does not handle, and any error, fall back to the code below
+backend = lower(jsonopt('Backend', 'auto', opt));
+if (~strcmp(backend, 'm') && exist('jdi', 'file') == 3)
+    try
+        mexroot = rootname;
+        if (isempty(mexroot) && jsonopt('ForceRootName', 0, opt) && ~isstruct(obj) && ~iscell(obj))
+            mexroot = varname;
+        end
+        if (nargout > 0 || isempty(jsonopt('FileName', '', opt)))
+            output = jdi('savebj', mexroot, obj, opt);
+        else
+            jdi('savebj', mexroot, obj, opt);
+        end
+        return
+    catch err
+        if (strcmp(backend, 'mex'))
+            rethrow(err);
+        end
+    end
 end
 
 opt.isoctave = isoctavemesh;

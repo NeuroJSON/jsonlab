@@ -79,6 +79,11 @@ function [data, mmap] = loadjson(fname, varargin)
 %                         provided in a cell
 %           WebOptions {'Username', ..}: additional parameters for urlread
 %
+%           Backend ['auto'|'mex'|'m']: 'auto' uses the compiled jdi MEX
+%                         backend (from the jdi library) when it is on the
+%                         path and handles the options, else this file's
+%                         code; 'mex' requires jdi; 'm' never uses it
+%
 % output:
 %      dat: a cell array, where {...} blocks are converted into cell arrays,
 %           and [...] are converted to arrays
@@ -155,6 +160,28 @@ function [data, mmap] = loadjson(fname, varargin)
 
 opt = varargin2struct(varargin{:});
 webopt = jsonopt('WebOptions', {}, opt);
+
+% the compiled backend (the jdi MEX file, from the jdi library) when it is on the path: the same result,
+% much faster; options it does not handle, and any error, fall back to the code below
+backend = lower(jsonopt('Backend', 'auto', opt));
+if (~strcmp(backend, 'm') && exist('jdi', 'file') == 3 && ...
+    isempty(regexpi(fname, '^\s*(http|https|ftp|file)://', 'once')))
+    try
+        if (nargout > 1)
+            [data, needdecode, mmap] = jdi('loadjson', fname, opt);   % with the JSON-Mmap table
+        else
+            [data, needdecode] = jdi('loadjson', fname, opt);
+        end
+        if (needdecode && jsonopt('JDataDecode', 1, opt) == 1)
+            data = jdatadecode(data, 'Base64', 1, 'Recursive', 1, opt);
+        end
+        return
+    catch err
+        if (strcmp(backend, 'mex'))
+            rethrow(err);
+        end
+    end
+end
 
 if (regexp(fname, '^\s*(?:\[.*\])|(?:\{.*\})\s*$', 'once'))
     jsonstring = fname;
