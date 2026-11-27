@@ -1571,7 +1571,7 @@ end
 
 %% -------------------------------------------------------------------------
 function val = N_(str, opt)
-str = char(str);
+str = utf8_(char(str), opt);
 if (~opt.messagepack)
     val = [I_(int32(length(str)), opt) str];
 else
@@ -1580,6 +1580,7 @@ end
 
 %% -------------------------------------------------------------------------
 function val = S_(str, opt)
+str = utf8_(str, opt);
 if (length(str) == 1)
     if (opt.debug)
         val = [opt.SM_(1) sprintf('<%d>', str)];
@@ -1590,6 +1591,16 @@ elseif (opt.messagepack)
     val = [Imsgpk_(length(str), 218, 160, opt) str];
 else
     val = ['S' I_(int32(length(str)), opt) str];
+end
+
+%% -------------------------------------------------------------------------
+function str = utf8_(str, opt)
+% text that holds characters above 255 (MATLAB's char is UTF-16) written as the UTF-8 bytes
+% BJData strings hold; they cannot be single bytes. Characters 128-255 alone are still written
+% as one byte each, as before (a byte or char loaded from a B/C marker comes back as such a
+% character). Octave's char already holds bytes
+if (~opt.isoctave && any(str > 255))
+    str = char(unicode2native(str, 'UTF-8'));
 end
 
 %% -------------------------------------------------------------------------

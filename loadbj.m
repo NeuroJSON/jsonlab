@@ -152,6 +152,7 @@ end
 inputlen = length(inputstr);
 opt.inputlen_ = inputlen;
 opt.inputstr_ = inputstr;
+opt.utf8_ = ~exist('OCTAVE_VERSION', 'builtin');   % MATLAB: strings decoded from UTF-8
 
 opt.simplifycell = jsonopt('SimplifyCell', 1, opt);
 opt.simplifycellarray = jsonopt('SimplifyCellArray', 0, opt);
@@ -524,7 +525,7 @@ function [str, pos] = parse_name(pos, opt)
 [bytelen, pos] = parse_length(pos, opt);
 endpos = pos + bytelen - 1;
 if opt.inputlen_ >= endpos
-    str = opt.inputstr_(pos:endpos);
+    str = fromutf8_(opt.inputstr_(pos:endpos), opt);
     pos = endpos + 1;
 else
     error_pos('End of file while expecting end of name', opt, pos);
@@ -567,10 +568,23 @@ end
 
 endpos = pos + bytelen - 1;
 if opt.inputlen_ >= endpos
-    str = inputstr(pos:endpos);
+    str = fromutf8_(inputstr(pos:endpos), opt);
     pos = endpos + 1;
 else
     error_pos('End of file while expecting end of inputstr', opt, pos);
+end
+
+%% -------------------------------------------------------------------------
+
+function str = fromutf8_(str, opt)
+% BJData strings hold UTF-8: MATLAB's char is UTF-16, so bytes above 127 are decoded (when they
+% are valid UTF-8; older files with one byte per character are kept as they are). Octave's char
+% holds the UTF-8 bytes themselves
+if (opt.utf8_ && any(str > 127))
+    u = native2unicode(uint8(str), 'UTF-8');
+    if (isequal(unicode2native(u, 'UTF-8'), uint8(str)))
+        str = u;
+    end
 end
 
 %% -------------------------------------------------------------------------

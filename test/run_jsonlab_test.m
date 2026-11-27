@@ -5432,5 +5432,16 @@ if (ismember('specfix', tests))
                       ~isempty(strfind(x.(names{1}), [bsl 'u00e9 50%'])), isempty(strfind(x.l{1}, 'u00e9'))]), ...
                  '[true]', 'compact', 1);
 
+    % BJData strings are UTF-8: MATLAB text with characters above 255 written as UTF-8 and read
+    % back (Octave's chars are the UTF-8 bytes already); U+4E2D is 228 184 173 in UTF-8
+    if (exist('OCTAVE_VERSION', 'builtin'))
+        u8 = ['ab' char([228 184 173])];
+    else
+        u8 = ['ab' char(20013)];
+    end
+    bj = savebj('', u8);
+    test_jsonlab('BJData strings are UTF-8 and round trip', @savejson, ...
+                 isequal(loadbj(bj), u8) && isequal(double(bj(end - 2:end)), [228 184 173]), '[true]', 'compact', 1);
+
     clear zip sp cx e z v lg x st js mm names ok bsl u8 bj mmv_a mmv_b ext fn;
 end
