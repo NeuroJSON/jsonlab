@@ -394,7 +394,7 @@ elseif (opt.formatversion > 1.9 && ~isvector(item))
 end
 
 dim = size(item);
-if (ndims(squeeze(item)) > 2)
+if (ndims(item) > 2)
     item = reshape(item, dim(1), numel(item) / dim(1));
     dim = size(item);
 end
@@ -465,8 +465,24 @@ if (opt.formatversion >= 4 && numel(item) > 1 && ~opt.messagepack && ~opt.ubjson
     end
 end
 
+if (isempty(item))
+    % an empty struct array: an empty list (with its name), as savejson writes [] - the loops
+    % below would write nothing at all, not even the name
+    if (strcmp(opt.AM_{1}, '['))
+        arr = [opt.AM_{1} opt.AM_{2}];
+    else
+        arr = Imsgpk_(0, 220, 144, opt);
+    end
+    if (~isempty(name))
+        txt = [N_(decodevarname(name, opt.unpackhex), opt) arr];
+    else
+        txt = arr;
+    end
+    return
+end
+
 dim = size(item);
-if (ndims(squeeze(item)) > 2)
+if (ndims(item) > 2)
     item = reshape(item, dim(1), numel(item) / dim(1));
     dim = size(item);
 end

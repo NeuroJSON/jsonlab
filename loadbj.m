@@ -478,7 +478,8 @@ if cc ~= ']'
 end
 
 if opt.simplifycell
-    if (iscell(object) && ~isempty(object) && isnumeric(object{1}))
+    % (empty items are not joined: n of them would become one n-by-0-by-0 array, as loadjson keeps them)
+    if (iscell(object) && ~isempty(object) && isnumeric(object{1}) && ~isempty(object{1}))
         if (all(cellfun(@(e) isequal(size(object{1}), size(e)), object(2:end))))
             try
                 oldobj = object;

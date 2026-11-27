@@ -436,7 +436,7 @@ if (~isstruct(item))
     error('input is not a struct');
 end
 dim = size(item);
-if (ndims(squeeze(item)) > 2) % for 3D or higher dimensions, flatten to 2D for now
+if (ndims(item) > 2) % for 3D or higher dimensions, flatten to 2D for now
     item = reshape(item, dim(1), numel(item) / dim(1));
     dim = size(item);
 end

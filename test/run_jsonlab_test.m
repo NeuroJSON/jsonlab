@@ -5369,3 +5369,53 @@ if (ismember('jdreplace', tests))
     clear js tab rec ok ref;
 end
 
+%%
+if (ismember('specfix', tests))
+    fprintf(sprintf('%s\n', char(ones(1, 79) * 61)));
+    fprintf('Test fixes for mismatches with the JData/BJData/JSON-Mmap specs\n');
+    fprintf(sprintf('%s\n', char(ones(1, 79) * 61)));
+
+    zip = {'compression', 'zlib', 'compressarraysize', 0};
+    sp = sparse([1 0 0 3; 0 2 0 0; 4 0 5 0]);
+    cx = complex(magic(3), -magic(3));
+    ok = isequal(loadjson(savejson('', sp, zip{:})), sp) && isequal(loadbj(savebj('', sp, zip{:})), sp) && ...
+         isequal(loadjson(savejson('', cx, zip{:})), cx) && isequal(loadbj(savebj('', cx, zip{:})), cx);
+    test_jsonlab('compressed sparse and complex round trip (row-major payload)', @savejson, ok, '[true]', 'compact', 1);
+    e = jdataencode(cx, zip{:}, 'UseArrayZipSize', 0);
+    z = e.(encodevarname('_ArrayZipData_'));
+    v = typecast(zlibdecode(uint8(z)), 'double');
+    test_jsonlab('compressed complex payload is all real parts, then all imaginary', @savejson, ...
+                 isequal(v(:)', [reshape(real(cx)', 1, []), reshape(imag(cx)', 1, [])]), '[true]', 'compact', 1);
+
+    lg = logical([1 0 1 1 0 1]);
+    test_jsonlab('compressed logical stays logical', @savejson, ...
+                 islogical(loadjson(savejson('', lg, zip{:}))) && islogical(loadbj(savebj('', lg, zip{:}))), '[true]', 'compact', 1);
+
+    x = loadbj(savebj('', {[], [], []}));
+    test_jsonlab('loadbj keeps a list of [] as a cell', @savejson, iscell(x) && numel(x) == 3, '[true]', 'compact', 1);
+
+    x = loadjson('{"_ArrayType_":"double","_ArraySize_":[1,3,2],"_ArrayData_":[1,2,3,4,5,6]}');
+    test_jsonlab('_ArraySize_ [1,3,2] keeps its leading 1', @savejson, size(x), '[1,3,2]', 'compact', 1);
+
+    ok = isequal(loadjson(savejson('', sp, 'SingletArray', 1)), sp) && isequal(loadbj(savebj('', sp, 'SingletArray', 1)), sp);
+    test_jsonlab('SingletArray sparse decodes', @savejson, ok, '[true]', 'compact', 1);
+
+    st = repmat(struct('a', 0), [1 1 2]);
+    st(2).a = 2;
+    test_jsonlab('1x1x2 struct array keeps both elements', @savejson, ...
+                 [numel(loadjson(savejson('', st))), numel(loadbj(savebj('', st)))], '[2,2]', 'compact', 1);
+
+    test_jsonlab('savebj of an empty struct array keeps its name', @savejson, ...
+                 loadbj(char(savebj('obj', struct('a', {})))), '{"obj":[]}', 'compact', 1);
+
+    if (exist('categorical', 'file') || exist('categorical', 'builtin') || exist('categorical', 'class'))
+        js = sprintf(['{"c":{"_EnumKey_":["a","b"],"_EnumValue_":{"_ArrayType_":"uint8","_ArraySize_":[1,4],' ...
+                      '"_ArrayZipType_":"zlib","_ArrayZipSize_":[1,4],"_ArrayZipData_":"%s"}}}'], ...
+                     char(base64encode(zlibencode(uint8([1 2 2 1])))));
+        x = loadjson(js);
+        test_jsonlab('compressed _EnumValue_ decodes', @savejson, ...
+                     isa(x.c, 'categorical') && isequal(cellstr(x.c(:))', {'a', 'b', 'b', 'a'}), '[true]', 'compact', 1);
+    end
+
+    clear zip sp cx e z v lg x st js mm names ok bsl u8 bj mmv_a mmv_b ext fn;
+end

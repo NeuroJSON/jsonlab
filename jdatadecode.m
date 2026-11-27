@@ -302,7 +302,7 @@ if (isfield(data, N_ArrayType) && (isfield(data, N_ArrayData) || (isfield(data, 
                 end
                 chartype = 0;
                 if (strcmp(arraytype, 'char') || strcmp(arraytype, 'logical'))
-                    chartype = 1;
+                    chartype = 1 + strcmp(arraytype, 'logical');   % 1: char, 2: logical
                     arraytype = 'uint8';
                 end
                 if (isfield(data, N_ArrayChunks) && iscell(data(j).(N_ArrayZipData)))
@@ -333,7 +333,7 @@ if (isfield(data, N_ArrayType) && (isfield(data, N_ArrayData) || (isfield(data, 
                         %   tiles the row-major permuted intermediate.
                         % Non-dense (sparse/shaped): _ArrayChunks_ is in _ArrayZipSize_ order;
                         %   tiles the logical processed array.
-                        isdense_chunk = ~(isfield(data, N_ArrayIsSparse) && data(j).(N_ArrayIsSparse)) && ~isfield(data, N_ArrayShape);
+                        isdense_chunk = ~(isfield(data, N_ArrayIsSparse) && flag_(data(j).(N_ArrayIsSparse))) && ~isfield(data, N_ArrayShape);
                         if (isdense_chunk)
                             origsize = double(data(j).(N_ArraySize)(:)');  % e.g. [3,4,5]
                             ndim = numel(origsize);
@@ -343,7 +343,7 @@ if (isfield(data, N_ArrayType) && (isfield(data, N_ArrayData) || (isfield(data, 
                             chunkshape_perm = min(chunkshape_perm, arrsize_perm);
                             nchunks_nd = ceil(arrsize_perm ./ chunkshape_perm);
                             ntiles = prod(nchunks_nd);
-                            iscpx_arr = isfield(data, N_ArrayIsComplex) && data(j).(N_ArrayIsComplex);
+                            iscpx_arr = isfield(data, N_ArrayIsComplex) && flag_(data(j).(N_ArrayIsComplex));
                             if (iscpx_arr)
                                 ndata = complex(cast(zeros(arrsize_perm), arraytype));
                             else
@@ -421,8 +421,10 @@ if (isfield(data, N_ArrayType) && (isfield(data, N_ArrayData) || (isfield(data, 
                 else
                     ndata = reshape(typecast(decompfun(data(j).(N_ArrayZipData), decodeparam{:}), arraytype), dims);
                 end
-                if (chartype)
+                if (chartype == 1)
                     ndata = char(ndata);
+                elseif (chartype == 2)
+                    ndata = logical(ndata);
                 end
             else
                 error('compression method is not supported');
@@ -466,7 +468,7 @@ if (isfield(data, N_ArrayType) && (isfield(data, N_ArrayData) || (isfield(data, 
         if (isfield(data, N_ArrayIsComplex) && isstruct(data(j).(N_ArrayIsComplex)))
             data(j).(N_ArrayIsComplex) = jdatadecode(data(j).(N_ArrayIsComplex), opt);
         end
-        if (isfield(data, N_ArrayIsComplex) && data(j).(N_ArrayIsComplex))
+        if (isfield(data, N_ArrayIsComplex) && flag_(data(j).(N_ArrayIsComplex)))
             iscpx = 1;
         end
         iscol = 0;
@@ -479,7 +481,7 @@ if (isfield(data, N_ArrayType) && (isfield(data, N_ArrayData) || (isfield(data, 
         if (isfield(data, N_ArrayIsSparse) && isstruct(data(j).(N_ArrayIsSparse)))
             data(j).(N_ArrayIsSparse) = jdatadecode(data(j).(N_ArrayIsSparse), opt);
         end
-        if (isfield(data, N_ArrayIsSparse) && data(j).(N_ArrayIsSparse))
+        if (isfield(data, N_ArrayIsSparse) && flag_(data(j).(N_ArrayIsSparse)))
             if (isfield(data, N_ArraySize))
                 if (isstruct(data(j).(N_ArraySize)))
                     data(j).(N_ArraySize) = jdatadecode(data(j).(N_ArraySize), opt);
@@ -666,7 +668,9 @@ if (isfield(data, N_ArrayType) && (isfield(data, N_ArrayData) || (isfield(data, 
             end
             ndata = reshape(ndata(:), dims(:)');
             if (format > 1.9 && iscol == 0)
-                ndata = permute(ndata, ndims(ndata):-1:1);
+                % over all of _ArraySize_: reshape drops trailing singletons, which would lose
+                % a leading 1 of the stored size ([1,3,2] would come out 3x2)
+                ndata = permute(ndata, max(numel(dims), ndims(ndata)):-1:1);
             end
         end
         if (isfield(data, N_ArrayFillValue) && ~isempty(data(j).(N_ArrayFillValue)) && isnumeric(ndata))
@@ -788,7 +792,12 @@ if (isfield(data, N_EnumKey) && isfield(data, N_EnumValue))
                 enumkeys{ki} = num2str(ek);
             end
         end
-        enumvals = double(data(j).(N_EnumValue));
+        enumvals = data(j).(N_EnumValue);
+        if (isstruct(enumvals))
+            % the codes are an annotated array themselves (compressed, as the spec allows)
+            enumvals = jdatadecode(enumvals, opt);
+        end
+        enumvals = double(enumvals);
         origsize = size(enumvals);
         valueset = 1:numel(enumkeys);
         isordered = isfield(data, N_EnumOrdered) && data(j).(N_EnumOrdered);
@@ -946,3 +955,14 @@ catch
 end
 
 end
+
+%% -------------------------------------------------------------------------
+function tf = flag_(v)
+% a JData flag (_ArrayIsComplex_, _ArrayIsSparse_): a boolean, or one in a one-element list as
+% savejson/savebj write it with SingletArray ([true])
+if (iscell(v) && numel(v) == 1)
+    v = v{1};
+end
+tf = ~isempty(v) && (islogical(v) || isnumeric(v)) && logical(v(1));
+end
+
