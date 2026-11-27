@@ -118,10 +118,17 @@ if (~strcmp(backend, 'm') && exist('jdi', 'file') == 3 && ...
             [data, needdecode] = jdi('loadbj', fname, opt);
         end
         if (needdecode && jsonopt('JDataDecode', 1, opt) == 1)
-            data = jdatadecode(data, 'Base64', 0, 'Recursive', 1, varargin{:});
+            try
+                data = jdatadecode(data, 'Base64', 0, 'Recursive', 1, varargin{:});
+            catch ME
+                % as below: the raw data, with a warning (an engine without categorical, ...)
+                warning(['Failed to decode embedded JData annotations, ' ...
+                         'return raw JSON data\n\njdatadecode error: %s\n%s\n'], ME.identifier, ME.message);
+            end
         end
         return
     catch err
+        clear data mmap;                % the code below starts afresh
         if (strcmp(backend, 'mex'))
             rethrow(err);
         end
