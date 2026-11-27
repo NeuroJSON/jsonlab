@@ -456,9 +456,15 @@ if cc ~= ']'
     while 1
         if needmmap
             opt.jsonpath_ = [origpath sprintf('[%d]', length(object))];
-            mmap{end + 1} = {opt.jsonpath_, pos};
+            [~, vpos] = skip_markers(pos, opt);   % the value's first significant byte
+            mmap{end + 1} = {opt.jsonpath_, vpos};
+            p0 = pos;
             [val, pos, newmmap] = parse_value(pos, [], opt);
-            mmap{end}{2} = [mmap{end}{2}, pos - mmap{end}{2}];
+            if (vpos > p0)                         % no-op markers before it: "before" bytes
+                mmap{end}{2} = [vpos, pos - vpos, vpos - p0];
+            else
+                mmap{end}{2} = [vpos, pos - vpos];
+            end
             mmap = [mmap(:); newmmap(:)];
         else
             [val, pos] = parse_value(pos, [], opt);
@@ -867,14 +873,21 @@ if cc ~= '}'
             object = [];
             return
         end
+        keyname = str;
         if isempty(str)
             str = 'x0x0_';  % empty name is valid in BJData/UBJSON
         end
         if needmmap
-            opt.jsonpath_ = [origpath, '.', str];
-            mmap{end + 1} = {opt.jsonpath_, pos};
+            opt.jsonpath_ = mmap_member_(origpath, keyname);
+            [~, vpos] = skip_markers(pos, opt);   % the value's first significant byte
+            mmap{end + 1} = {opt.jsonpath_, vpos};
+            p0 = pos;
             [val, pos, newmmap, opt] = parse_value(pos, [], opt);
-            mmap{end}{2} = [mmap{end}{2}, pos - mmap{end}{2}];
+            if (vpos > p0)                         % no-op markers before it: "before" bytes
+                mmap{end}{2} = [vpos, pos - vpos, vpos - p0];
+            else
+                mmap{end}{2} = [vpos, pos - vpos];
+            end
             mmap = [mmap(:); newmmap(:)];
         else
             % Update jsonpath for schema mmap
@@ -1340,4 +1353,14 @@ switch typeid
         val = jdict(uuidstruct, 'kind', 'uuid');
     otherwise % unknown extension
         val = jdict(payload, 'schema', struct('type', 'bytes', 'exttype', int32(typeid)));
+end
+
+%% -------------------------------------------------------------------------
+function p = mmap_member_(base, key)
+% a member's JSON-Mmap path: base.key, or base['key'] when the name is empty or holds
+% . [ ] ' or \ (those two escaped with \), as the JSON-Mmap spec requires
+if (~isempty(key) && isempty(regexp(key, '[.\[\]''\\]', 'once')))
+    p = [base '.' key];
+else
+    p = [base '[''' regexprep(key, '([''\\])', '\\$1') ''']'];
 end

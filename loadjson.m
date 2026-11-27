@@ -773,6 +773,7 @@ if cc ~= '}'
             object = [];
             return
         end
+        keyname = str;
         if isempty(str) && ~usemap
             str = 'x0x0_';  % empty name is valid in JSON, decodevarname('x0x0_') restores '\0'
         end
@@ -790,7 +791,7 @@ if cc ~= '}'
         end
 
         if needmmap
-            opt.jsonpath_ = [origpath, '.', str];
+            opt.jsonpath_ = mmap_member_(origpath, keyname);
             mmap{end + 1} = {opt.jsonpath_, [pos, 0, w2]};
             [val, pos, index_esc, newmmap] = parse_value(inputstr, pos, esc, index_esc, opt);
             mmap{end}{2}(2) = mmap_length(inputstr, mmap{end}{2}(1), pos);
@@ -920,4 +921,14 @@ astr(astr == '[' | astr == ']' | astr == ',') = ' ';
 if nextidx >= length(astr) - 1
     obj = reshape(obj, dims);
     nextidx = length(arraystr) + 1;
+end
+
+%% -------------------------------------------------------------------------
+function p = mmap_member_(base, key)
+% a member's JSON-Mmap path: base.key, or base['key'] when the name is empty or holds
+% . [ ] ' or \ (those two escaped with \), as the JSON-Mmap spec requires
+if (~isempty(key) && isempty(regexp(key, '[.\[\]''\\]', 'once')))
+    p = [base '.' key];
+else
+    p = [base '[''' regexprep(key, '([''\\])', '\\$1') ''']'];
 end

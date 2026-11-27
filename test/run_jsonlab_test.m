@@ -5417,5 +5417,12 @@ if (ismember('specfix', tests))
                      isa(x.c, 'categorical') && isequal(cellstr(x.c(:))', {'a', 'b', 'b', 'a'}), '[true]', 'compact', 1);
     end
 
+    [~, mm] = loadbj(char(['{' 'U' 1 'a' 'N' 'N' 'N' 'U' 7 'U' 3 'a.b' 'U' 2 'U' 0 'U' 9 '}']));
+    test_jsonlab('loadbj mmap: start after no-ops, escaped and empty names', @savejson, mm, ...
+                 '[["$",[1,21]],["$.a",[8,2,3]],["$[''a.b'']",[15,2]],["$['''']",[19,2]]]', 'compact', 1);
+    [~, mm] = loadjson('{"a.b":1,"":2}');
+    test_jsonlab('loadjson mmap: escaped and empty names', @savejson, mm, ...
+                 '[["$",[1,14]],["$[''a.b'']",[8,1]],["$['''']",[13,1]]]', 'compact', 1);
+
     clear zip sp cx e z v lg x st js mm names ok bsl u8 bj mmv_a mmv_b ext fn;
 end
