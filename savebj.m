@@ -842,20 +842,26 @@ for f = 1:nfields
         case 'fixedarray'
             am = arraymeta{f};
             if (iscell(coldata))
-                mat = cell2mat(cellfun(@(x) x(:)', coldata, 'UniformOutput', false)');
+                mat = cell2mat(cellfun(@(x) x(:)', coldata(:), 'UniformOutput', false));  % one row per record
             else
                 mat = coldata;
+            end
+            % mat: one row per record; row-major SoA keeps each record's elements together
+            % (interleave then places them), column-major makes each element a column of its
+            % own (element 1 of every record, then element 2, ...)
+            if (isrowmajor)
+                mat = mat';
             end
             if (strcmp(am.type, 'logical'))
                 bools = repmat('F', size(mat));
                 bools(mat ~= 0) = 'T';
-                payloadparts{f} = reshape(bools', 1, []);
+                payloadparts{f} = reshape(bools, 1, []);
             else
-                mat = cast(mat, am.type);  % Remove the transpose here
+                mat = cast(mat, am.type);
                 if (opt.flipendian_)
                     mat = swapbytes(mat);
                 end
-                payloadparts{f} = char(typecast(reshape(mat', 1, []), 'uint8'));  % Transpose and flatten in one step
+                payloadparts{f} = char(typecast(reshape(mat, 1, []), 'uint8'));
             end
 
         case 'fixedstring'

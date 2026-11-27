@@ -1033,6 +1033,10 @@ if strcmp(layout, 'column')
         else
             fdata = [];
         end
+        if strcmp(finfo.t, 'array') && nbytes > 0
+            % each element of an array field is a column of its own: regroup them by record
+            fdata = soa_regroup_elements(fdata, soa_leaf_bytes(finfo.d), count);
+        end
         values = decode_soa_column(fdata, finfo, count, opt);
         object = assign_field_values(object, jpath, values, count);
         bytepos = bytepos + nbytes;
@@ -1149,29 +1153,79 @@ end
 %% -------------------------------------------------------------------------
 
 function values = decode_fixed_array(fdata, arraymmap, count, nbytes, opt)
-% Decode fixed-size array field
+% Decode fixed-size array field (fdata: each record's elements together)
 values = cell(count, 1);
-elemcount = length(arraymmap);
 for i = 1:count
-    arrval = [];
-    pos = (i - 1) * nbytes + 1;
-    for e = 1:elemcount
-        einfo = arraymmap{e}{2};
-        ebytes = einfo.b;
-        edata = fdata(pos:pos + ebytes - 1);
-        pos = pos + ebytes;
-        etype = einfo.t;
-        if any(etype == 'iUIulmLMhdD')
-            if opt.flipendian_ && ebytes > 1
-                edata = edata(ebytes:-1:1);
-            end
-            arrval = [arrval, typecast(edata, class(einfo.d))];
-        else  % T or F
-            arrval = [arrval, edata(1) == uint8('T')];
-        end
-    end
-    values{i} = arrval;
+    values{i} = decode_array_value(fdata((i - 1) * nbytes + 1:i * nbytes), arraymmap, opt);
 end
+
+%% -------------------------------------------------------------------------
+
+function arrval = decode_array_value(edata, arraymmap, opt)
+% One record's array field: a row vector of one class (numbers of different classes as double),
+% a matrix of equal-length nested rows, or a cell array (ragged or mixed nesting)
+elemcount = length(arraymmap);
+elems = cell(1, elemcount);
+pos = 1;
+for e = 1:elemcount
+    einfo = arraymmap{e}{2};
+    ebytes = einfo.b;
+    raw = edata(pos:pos + ebytes - 1);
+    pos = pos + ebytes;
+    if strcmp(einfo.t, 'array')
+        elems{e} = decode_array_value(raw, einfo.d, opt);
+    elseif any(einfo.t == 'iUIulmLMhdD')
+        if opt.flipendian_ && ebytes > 1
+            raw = raw(ebytes:-1:1);
+        end
+        elems{e} = typecast(raw(:)', class(einfo.d));
+    else  % T or F
+        elems{e} = raw(1) == uint8('T');
+    end
+end
+if elemcount == 0
+    arrval = [];
+elseif all(cellfun(@(x) (isnumeric(x) || islogical(x)) && isscalar(x), elems))
+    if all(cellfun(@(x) strcmp(class(x), class(elems{1})), elems))
+        arrval = [elems{:}];
+    else
+        arrval = cellfun(@double, elems);
+    end
+elseif all(cellfun(@(x) (isnumeric(x) || islogical(x)) && isrow(x) && isequal(size(x), size(elems{1})) && ...
+                    strcmp(class(x), class(elems{1})), elems))
+    arrval = vertcat(elems{:});
+else
+    arrval = elems;
+end
+
+%% -------------------------------------------------------------------------
+
+function lb = soa_leaf_bytes(arraymmap)
+% The byte sizes of an array field's leaf elements, in schema order (nested arrays descended into)
+lb = [];
+for e = 1:length(arraymmap)
+    einfo = arraymmap{e}{2};
+    if strcmp(einfo.t, 'array')
+        lb = [lb, soa_leaf_bytes(einfo.d)];
+    else
+        lb = [lb, einfo.b];
+    end
+end
+
+%% -------------------------------------------------------------------------
+
+function rec = soa_regroup_elements(fdata, lb, count)
+% Column-major SoA: the leaf columns of an array field (count values of each element in turn)
+% regrouped into records (each record's elements together)
+rec = zeros(sum(lb), count, 'uint8');
+off = 0;
+row = 0;
+for e = 1:length(lb)
+    rec(row + 1:row + lb(e), :) = reshape(fdata(off + 1:off + lb(e) * count), lb(e), count);
+    off = off + lb(e) * count;
+    row = row + lb(e);
+end
+rec = rec(:);
 
 %% -------------------------------------------------------------------------
 

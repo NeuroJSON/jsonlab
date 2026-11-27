@@ -702,7 +702,7 @@ if (ismember('bjsoastr', tests) && hasContainersMap)
     test_jsonlab('SOA fixed array uint8 2-elem', @savebj, ...
                  struct('val', {uint8('A'), uint8('B'), uint8('C')}, ...
                         'vec', {uint8('ab'), uint8('cd'), uint8('ef')}), ...
-                 '{${U<3>valUU<3>vec[UU]}#U<3>ABCabcdef', 'debug', 1);
+                 '{${U<3>valUU<3>vec[UU]}#U<3>ABCacebdf', 'debug', 1);
 
     % Fixed array + fixed string
     % CORRECTED: typecast gives scalar, so 'pos' is type D (scalar double)
@@ -717,7 +717,7 @@ if (ismember('bjsoastr', tests) && hasContainersMap)
                  struct('val', {uint8('A'), uint8('B'), uint8('C')}, ...
                         'vec', {uint8('ab'), uint8('cd'), uint8('ef')}, ...
                         'cat', {'A', 'B', 'A'}), ...
-                 '{${U<3>valUU<3>vec[UU]U<3>catSU<1>}#U<3>ABCabcdefABA', 'debug', 1);
+                 '{${U<3>valUU<3>vec[UU]U<3>catSU<1>}#U<3>ABCacebdfABA', 'debug', 1);
 
     % ===== Nested struct tests =====
 
@@ -842,34 +842,36 @@ if (ismember('bjsoaadv', tests) && hasContainersMap)
     %% === SECTION B: Fixed Array Edge Cases ===
     fprintf('\n--- Section B: Fixed Array Edge Cases ---\n');
 
+    % column-major ({$): each element of an array field is a column of its own (element 1 of
+    % every record, then element 2, ...)
     % B1. Fixed array with 3 elements (common case: 3D position)
     test_jsonlab('SOA fixed array 3-elem double', @savebj, ...
                  struct('pos', {typecast(uint8('ABCDEFGHIJKLMNOPQRSTUVWX'), 'double'), ...
                                 typecast(uint8('abcdefghijklmnopqrstuvwx'), 'double')}), ...
-                 '{${U<3>pos[DDD]}#U<2>ABCDEFGHIJKLMNOPQRSTUVWXabcdefghijklmnopqrstuvwx', 'debug', 1);
+                 '{${U<3>pos[DDD]}#U<2>ABCDEFGHabcdefghIJKLMNOPijklmnopQRSTUVWXqrstuvwx', 'debug', 1);
 
     % B2. Fixed array with 4 elements (RGBA color)
     test_jsonlab('SOA fixed array 4-elem uint8', @savebj, ...
                  struct('rgba', {uint8('ABCD'), uint8('EFGH'), uint8('IJKL')}), ...
-                 '{${U<4>rgba[UUUU]}#U<3>ABCDEFGHIJKL', 'debug', 1);
+                 '{${U<4>rgba[UUUU]}#U<3>AEIBFJCGKDHL', 'debug', 1);
 
     % B3. Fixed array of int16 (2 elements)
     test_jsonlab('SOA fixed array 2-elem int16', @savebj, ...
                  struct('pt', {typecast(uint8('ABCD'), 'int16'), ...
                                typecast(uint8('EFGH'), 'int16')}), ...
-                 '{${U<2>pt[II]}#U<2>ABCDEFGH', 'debug', 1);
+                 '{${U<2>pt[II]}#U<2>ABEFCDGH', 'debug', 1);
 
     % B4. Fixed array of logical (boolean flags)
     test_jsonlab('SOA fixed array 3-elem logical', @savebj, ...
                  struct('flags', {[true, false, true], [false, true, false]}), ...
-                 '{${U<5>flags[TTT]}#U<2>TFTFTF', 'debug', 1);
+                 '{${U<5>flags[TTT]}#U<2>TFFTTF', 'debug', 1);
 
     % B5. Mixed scalar + fixed array
     test_jsonlab('SOA scalar + fixed array mixed', @savebj, ...
                  struct('id', {uint8('A'), uint8('B')}, ...
                         'vec', {uint8('XY'), uint8('ZW')}, ...
                         'val', {uint8('1'), uint8('2')}), ...
-                 '{${U<2>idUU<3>vec[UU]U<3>valU}#U<2>ABXYZW12', 'debug', 1);
+                 '{${U<2>idUU<3>vec[UU]U<3>valU}#U<2>ABXZYW12', 'debug', 1);
 
     % B6. Fixed array roundtrip
     s1 = struct('pos', {[1.5, 2.5, 3.5], [4.5, 5.5, 6.5]});
@@ -880,7 +882,7 @@ if (ismember('bjsoaadv', tests) && hasContainersMap)
     test_jsonlab('SOA fixed array 2-elem int32', @savebj, ...
                  struct('pair', {typecast(uint8('ABCDEFGH'), 'int32'), ...
                                  typecast(uint8('IJKLMNOP'), 'int32')}), ...
-                 '{${U<4>pair[ll]}#U<2>ABCDEFGHIJKLMNOP', 'debug', 1);
+                 '{${U<4>pair[ll]}#U<2>ABCDIJKLEFGHMNOP', 'debug', 1);
 
     %% === SECTION C: String Encoding Edge Cases ===
     fprintf('\n--- Section C: String Encoding Edge Cases ---\n');
@@ -951,11 +953,11 @@ if (ismember('bjsoaadv', tests) && hasContainersMap)
                  '{${U<2>idUU<2>pt{U<1>xUU<1>yU}}#U<2>AB1324', 'debug', 1);
 
     % D2. Nested struct with fixed array
-    % Column-major recursive: id_all + data.vec_all = AB + XYZW
+    % Column-major recursive: id_all + data.vec[0]_all + data.vec[1]_all = AB + XZ + YW
     test_jsonlab('SOA nested struct with array', @savebj, ...
                  struct('id', {uint8('A'), uint8('B')}, ...
                         'data', {struct('vec', uint8('XY')), struct('vec', uint8('ZW'))}), ...
-                 '{${U<2>idUU<4>data{U<3>vec[UU]}}#U<2>ABXYZW', 'debug', 1);
+                 '{${U<2>idUU<4>data{U<3>vec[UU]}}#U<2>ABXZYW', 'debug', 1);
 
     % D3. Deeply nested (3 levels)
     % Column-major recursive: a_all + b.c.d_all = 12 + XY
@@ -1298,10 +1300,21 @@ if (ismember('bjsoaadv', tests) && hasContainersMap)
 
     % N5. Verify fixed array payload (elements contiguous)
     % 2 records of 3-element uint8 arrays: ABC, DEF
-    % Column-major: ABCDEF (all of record 1, then all of record 2)
+    % Column-major: ADBECF (each element a column: element 1 of both records, then 2, then 3)
     test_jsonlab('SOA fixed array payload', @savebj, ...
                  struct('arr', {uint8('ABC'), uint8('DEF')}), ...
-                 '{${U<3>arr[UUU]}#U<2>ABCDEF', 'debug', 1);
+                 '{${U<3>arr[UUU]}#U<2>ADBECF', 'debug', 1);
+
+    % column-major SoA read back: each leaf placeholder (an element of a 2x3 or of a ragged
+    % array field included) takes count values in turn
+    bjin = ['{${U' char(2) 'idUU' char(1) 'm[[UUU][UUU]]}#U' char(2) char([1 2 11 21 12 22 13 23 14 24 15 25 16 26])];
+    test_jsonlab('SOA column-major 2x3 array field', @savejson, ...
+                 isequal(loadbj(bjin), struct('id', {uint8(1); uint8(2)}, ...
+                 'm', {uint8([11 12 13; 14 15 16]); uint8([21 22 23; 24 25 26])})), '[true]');
+    bjin = ['{${U' char(2) 'idUU' char(1) 'm[[UU][UUU]]}#U' char(2) char([1 2 1 4 2 5 1 4 2 5 3 6])];
+    test_jsonlab('SOA column-major ragged array field', @savejson, ...
+                 isequal(loadbj(bjin), struct('id', {uint8(1); uint8(2)}, ...
+                 'm', {{uint8([1 2]), uint8([1 2 3])}; {uint8([4 5]), uint8([4 5 6])}})), '[true]');
 
 end
 
