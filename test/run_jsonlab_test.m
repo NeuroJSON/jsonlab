@@ -4891,6 +4891,23 @@ if (ismember('jdata4', tests))
                  isequal(jdatadecode(enc_shc, 'base64', 0, 'prefix', 'x'), big3d), '[true]', 'compact', 1);
     clear shuf4 rowbytes enc_sh enc_shc tiles_sh ti tj tk tile bitshuffle_err;
 
+    %% --- a one-element _ArraySize_ (1-D arrays from jdi/numpy) decodes as a row ---
+    v1d = single(1:400);
+    enc_1d = struct('x_ArrayType_', 'single', 'x_ArraySize_', 400, 'x_ArrayZipType_', 'zlib', ...
+                    'x_ArrayZipSize_', [1 400], 'x_ArrayZipData_', zlibencode(typecast(v1d, 'uint8')));
+    test_jsonlab('1-D _ArraySize_ compressed is a row', @savejson, ...
+                 isequal(jdatadecode(enc_1d, 'base64', 0, 'prefix', 'x'), v1d), '[true]', 'compact', 1);
+    enc_1d = struct('x_ArrayType_', 'single', 'x_ArraySize_', 400, 'x_ArrayData_', v1d);
+    test_jsonlab('1-D _ArraySize_ uncompressed is a row', @savejson, ...
+                 isequal(jdatadecode(enc_1d, 'prefix', 'x'), v1d), '[true]', 'compact', 1);
+    enc_1d.x_ArrayOrder_ = 'c';
+    test_jsonlab('1-D _ArraySize_ column-major is a row', @savejson, ...
+                 isequal(jdatadecode(enc_1d, 'prefix', 'x'), v1d), '[true]', 'compact', 1);
+    test_jsonlab('1-D _ArraySize_ from JSON is a row', @savejson, ...
+                 isequal(loadjson('{"a":{"_ArrayType_":"double","_ArraySize_":[3],"_ArrayData_":[1,2,3]}}').a, [1 2 3]), ...
+                 '[true]', 'compact', 1);
+    clear v1d enc_1d;
+
     %% --- _ArrayChunks_ with sparse real arrays (1-D) ---
     sp2d = sparse([1 3 5], [2 4 6], [10 20 30], 6, 8);  % 6x8 sparse, 3 nonzeros
     enc_sp1d = jdataencode(sp2d, 'formatversion', 4, 'compression', 'zlib', ...
