@@ -5443,5 +5443,18 @@ if (ismember('specfix', tests))
     test_jsonlab('BJData strings are UTF-8 and round trip', @savejson, ...
                  isequal(loadbj(bj), u8) && isequal(double(bj(end - 2:end)), [228 184 173]), '[true]', 'compact', 1);
 
+    % jsave 'usemmap': the JSON-Mmap table describes the body in the file's own format, and
+    % jload does not return it as a variable
+    mmv_a = magic(4);
+    mmv_b = 'text';
+    for ext = {'.pmat', '.jdt'}
+        fn = [tempname ext{1}];
+        jsave(fn, 'vars', {'mmv_a', 'mmv_b'}, 'usemmap', 1);
+        v = jload(fn);
+        delete(fn);
+        ok = isequal(sort(fieldnames(v))', {'mmv_a', 'mmv_b'}) && isequal(v.mmv_a, mmv_a) && isequal(v.mmv_b, mmv_b);
+        test_jsonlab(['jsave usemmap ' ext{1} ' loads back'], @savejson, ok, '[true]', 'compact', 1);
+    end
+
     clear zip sp cx e z v lg x st js mm names ok bsl u8 bj mmv_a mmv_b ext fn;
 end

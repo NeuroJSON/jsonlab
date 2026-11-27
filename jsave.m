@@ -132,9 +132,15 @@ if (jsonopt('matlab', 0, opt) && exist('jsonencode', 'builtin'))
     fwrite(fid, bodyjson);
     fclose(fid);
 elseif (jsonopt('usemmap', 0, opt) == 1)
-    bodyjson = savejd('WorkspaceData', body, ...
-                      defaultopt{:}, varargin{:});
-    header.(encodevarname('_MMap_')) = loadjd(bodyjson, 'mmaponly', 1, varargin{:});
+    % the body in the file's own format (as savejd picks it from the extension), and the
+    % JSON-Mmap table of those bytes read by the matching loader (loadjd wants a file name)
+    if (~isempty(regexpi(filename, '\.json$|\.jnii$|\.jdt$|\.jdat$|\.jmsh$|\.jnirs$|\.jbids$')))
+        bodyjson = savejson('WorkspaceData', body, defaultopt{:}, varargin{:});
+        header.(encodevarname('_MMap_')) = loadjson(bodyjson, 'mmaponly', 1, varargin{:});
+    else
+        bodyjson = savebj('WorkspaceData', body, defaultopt{:}, varargin{:});
+        header.(encodevarname('_MMap_')) = loadbj(char(bodyjson), 'mmaponly', 1, varargin{:});
+    end
     savejd('WorkspaceHeader', header, 'filename', filename, varargin{:});
     fid = fopen(filename, 'ab+');
     fwrite(fid, bodyjson);

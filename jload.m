@@ -79,6 +79,7 @@ allvar = fieldnames(header.WorkspaceHeader);
 
 varlist = jsonopt('vars', allvar, opt);
 varlist(ismember(varlist, encodevarname('_DataInfo_'))) = [];
+varlist(ismember(varlist, encodevarname('_MMap_'))) = [];   % jsave's usemmap table, not a variable
 
 isfound = ismember(varlist, allvar);
 if (any(isfound == 0))
