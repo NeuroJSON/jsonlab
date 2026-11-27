@@ -264,6 +264,7 @@ else
     opt.next_nonws_ = repmat(inputlen + 1, 1, inputlen);
 end
 opt.inputlen_ = inputlen;
+opt.utf8bytes_ = exist('OCTAVE_VERSION', 'builtin') ~= 0;   % Octave's char holds UTF-8 bytes
 
 % Precompute array tokens for fast array parsing
 arraytokenidx = find(inputstr == '[' | inputstr == ']');
@@ -626,8 +627,18 @@ while pos <= inputlen
                     if pos + 4 > inputlen
                         pos = error_pos('End of file reached in escaped unicode character', inputstr, pos);
                     end
-                    str(nstr + (1:6)) = inputstr(pos - 1:pos + 4);
+                    % \uXXXX (a surrogate pair \uD8xx\uDCxx as one character), decoded here: left as
+                    % text it could not be told from an escaped backslash followed by "u..."
+                    cp = hex2dec(inputstr(pos + 1:pos + 4));
                     pos = pos + 5;
+                    if cp >= 55296 && cp < 56320 && pos + 5 <= inputlen && inputstr(pos) == '\' && inputstr(pos + 1) == 'u'
+                        lo = hex2dec(inputstr(pos + 2:pos + 5));
+                        if lo >= 56320 && lo < 57344
+                            cp = 65536 + (cp - 55296) * 1024 + (lo - 56320);
+                            pos = pos + 6;
+                        end
+                    end
+                    str = [str codepoint_(cp, opt.utf8bytes_)];
             end
         otherwise % should never happen
             str(nstr + 1) = inputstr(pos);
@@ -875,6 +886,8 @@ error('JSONLAB:JSON:InvalidFormat', msg);
 %% -------------------------------------------------------------------------
 
 function newstr = unescapejsonstring(str)
+% the text of a JSON string with its escapes (\" \\ \/ \b \f \n \r \t \uXXXX, surrogate pairs as
+% one character) decoded; a backslash that starts no escape is kept
 newstr = str;
 if iscell(str)
     try
@@ -885,22 +898,64 @@ end
 if ~ischar(str) || isempty(find(str == '\', 1))
     return
 end
-
-% Handle lone trailing backslash: temporarily remove it before sprintf
-% But not if preceded by \ (i.e. \\) which is an escaped backslash
-len = length(str);
-trailing = (str(end) == 92) && (len < 2 || str(end - 1) ~= 92);  % 92 = '\'
-if trailing
-    str = str(1:end - 1);
+utf8bytes = exist('OCTAVE_VERSION', 'builtin') ~= 0;
+bs = find(str == '\');
+parts = cell(1, 2 * numel(bs) + 1);
+np = 0;
+k = 1;
+n = length(str);
+simple = struct('q', '"', 'b', char(8), 'f', char(12), 'n', char(10), 'r', char(13), 't', char(9));
+for j = 1:numel(bs)
+    if bs(j) < k
+        continue                % the second backslash of a \\ already taken
+    end
+    np = np + 1;
+    parts{np} = str(k:bs(j) - 1);
+    k = bs(j);
+    if k == n
+        break
+    end
+    e = str(k + 1);
+    switch e
+        case {'"', '\', '/'}
+            np = np + 1;
+            parts{np} = e;
+            k = k + 2;
+        case {'b', 'f', 'n', 'r', 't'}
+            np = np + 1;
+            parts{np} = simple.(e);
+            k = k + 2;
+        case 'u'
+            if k + 5 <= n && all(isstrprop(str(k + 2:k + 5), 'xdigit'))
+                cp = hex2dec(str(k + 2:k + 5));
+                k = k + 6;
+                if cp >= 55296 && cp < 56320 && k + 5 <= n && str(k) == '\' && str(k + 1) == 'u' && ...
+                   all(isstrprop(str(k + 2:k + 5), 'xdigit'))
+                    lo = hex2dec(str(k + 2:k + 5));
+                    if lo >= 56320 && lo < 57344
+                        cp = 65536 + (cp - 55296) * 1024 + (lo - 56320);
+                        k = k + 6;
+                    end
+                end
+                np = np + 1;
+                parts{np} = codepoint_(cp, utf8bytes);
+            else
+                np = np + 1;
+                parts{np} = '\';
+                k = k + 1;
+            end
+        otherwise
+            np = np + 1;
+            parts{np} = '\';
+            k = k + 1;
+    end
 end
+np = np + 1;
+parts{np} = str(k:end);
+newstr = [parts{1:np}];
 
-newstr = sprintf(str);
-newstr = regexprep(newstr, '\\u([0-9A-Fa-f]{4})', '${char(base2dec($1,16))}');
+%% -------------------------------------------------------------------------
 
-% Restore trailing backslash
-if trailing
-    newstr = [newstr, '\'];
-end
 
 %% -------------------------------------------------------------------------
 
@@ -932,3 +987,24 @@ if (~isempty(key) && isempty(regexp(key, '[.\[\]''\\]', 'once')))
 else
     p = [base '[''' regexprep(key, '([''\\])', '\\$1') ''']'];
 end
+
+%% -------------------------------------------------------------------------
+function c = codepoint_(cp, utf8bytes)
+% one Unicode code point as text: UTF-8 bytes (Octave), else UTF-16 code units (MATLAB)
+if (utf8bytes)
+    if (cp < 128)
+        c = char(cp);
+    elseif (cp < 2048)
+        c = char([192 + floor(cp / 64), 128 + mod(cp, 64)]);
+    elseif (cp < 65536)
+        c = char([224 + floor(cp / 4096), 128 + mod(floor(cp / 64), 64), 128 + mod(cp, 64)]);
+    else
+        c = char([240 + floor(cp / 262144), 128 + mod(floor(cp / 4096), 64), 128 + mod(floor(cp / 64), 64), 128 + mod(cp, 64)]);
+    end
+elseif (cp < 65536)
+    c = char(cp);
+else
+    cp = cp - 65536;
+    c = char([55296 + floor(cp / 1024), 56320 + mod(cp, 1024)]);
+end
+

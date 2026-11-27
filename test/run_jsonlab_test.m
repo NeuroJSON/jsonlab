@@ -5424,5 +5424,13 @@ if (ismember('specfix', tests))
     test_jsonlab('loadjson mmap: escaped and empty names', @savejson, mm, ...
                  '[["$",[1,14]],["$[''a.b'']",[8,1]],["$['''']",[13,1]]]', 'compact', 1);
 
+    bsl = char(92);
+    x = loadjson(['{"caf' bsl 'u00e9":"' bsl 'u4e2d ' bsl bsl 'u00e9 50%","l":["' bsl 'u00e9","b"]}']);
+    names = fieldnames(x);
+    test_jsonlab('\uXXXX decoded in names, values and lists (escaped backslash kept)', @savejson, ...
+                 all([isempty(strfind(names{1}, 'u00e9')), isempty(strfind(x.(names{1}), 'u4e2d')), ...
+                      ~isempty(strfind(x.(names{1}), [bsl 'u00e9 50%'])), isempty(strfind(x.l{1}, 'u00e9'))]), ...
+                 '[true]', 'compact', 1);
+
     clear zip sp cx e z v lg x st js mm names ok bsl u8 bj mmv_a mmv_b ext fn;
 end
