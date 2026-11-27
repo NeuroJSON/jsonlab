@@ -52,7 +52,7 @@ if (nargin == 0)
     tests = {'js', 'jso', 'bj', 'bjo', 'bjsoa', 'bjsoastr', 'bjsoaadv', ...
              'jmap', 'bmap', 'jpath', 'jdict', 'bugs', 'yaml', 'yamlopt', ...
              'xarray', 'schema', 'jdictadv', 'schemaadv', 'kind', 'jdictedge', ...
-             'jdata4', 'jdictcorner'};
+             'jdata4', 'jdictcorner', 'jdreplace', 'specfix'};
 end
 
 try
@@ -5313,3 +5313,46 @@ if (ismember('jdictcorner', tests) && hasContainersMap)
 
     clear jd jd1 jd2 sa m schema schema2 jsonstr paths result buf subobj json;
 end
+
+%%
+if (ismember('jdreplace', tests))
+    fprintf(sprintf('%s\n', char(ones(1, 79) * 61)));
+    fprintf('Test JData _DataReplace_ (values moved by in-place updates)\n');
+    fprintf(sprintf('%s\n', char(ones(1, 79) * 61)));
+
+    tab = '[["MmapVersion","0.5"]]';
+    rec = @(path, val) ['{"_DataInfo_":{"_DataReplaces_":"' path '"},"_DataRecord_":' val '}'];
+
+    js = loadjson([tab sprintf('\n') '{"a":{"_DataReplace_":"$1"},"b":"keep"}' sprintf('\n') rec('$.a', '[1,2,3]')]);
+    test_jsonlab('member put back', @savejson, js{end}, '{"a":[1,2,3],"b":"keep"}', 'compact', 1);
+    test_jsonlab('record not returned as a root', @savejson, numel(js), '[2]', 'compact', 1);
+
+    % read as the same document with the value in place would be (lists simplified alike)
+    js = loadjson([tab '{"c":[{"x":1},{"_DataReplace_":"$1"}]}' rec('$.c[1]', '{"x":2}')]);
+    ref = loadjson([tab '{"c":[{"x":1},{"x":2}]}']);
+    test_jsonlab('list item put back', @savejson, js{end}, savejson('', ref{end}, 'compact', 1), 'compact', 1);
+    js = loadjson([tab '{"c":[1,{"_DataReplace_":"$1"},3]}' rec('$.c[1]', '2')]);
+    ref = loadjson([tab '{"c":[1,2,3]}']);
+    test_jsonlab('number in a list put back', @savejson, js{end}, savejson('', ref{end}, 'compact', 1), 'compact', 1);
+
+    js = loadjson([tab '{"a.b":{"_DataReplace_":"$1"}}' rec('$[''a.b'']', '"moved"')]);
+    ref = loadjson([tab '{"a.b":"moved"}']);
+    test_jsonlab('member with a dot in its name', @savejson, js{end}, savejson('', ref{end}, 'compact', 1), 'compact', 1);
+
+    js = loadjson([tab '{"a":{"_DataReplace_":"$2"},"b":{"_DataReplace_":"$1"}}' rec('$.b', '7') rec('$.a', '[4,5]')]);
+    test_jsonlab('two records, in either order', @savejson, js{end}, '{"a":[4,5],"b":7}', 'compact', 1);
+
+    try
+        js = loadjson([tab '{"a":{"_DataReplace_":"$1"}}' rec('$.z', '1')]);
+        ok = false;
+    catch
+        ok = true;
+    end
+    test_jsonlab('a record naming another place is an error', @savejson, ok, '[true]', 'compact', 1);
+
+    js = loadjson([tab '{"a":{"_DataReplace_":"$1"}}' rec('$.a', '1')], 'DataReplace', 0);
+    test_jsonlab('DataReplace 0 keeps the stub', @savejson, numel(js), '[3]', 'compact', 1);
+
+    clear js tab rec ok ref;
+end
+

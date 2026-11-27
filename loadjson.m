@@ -68,6 +68,11 @@ function [data, mmap] = loadjson(fname, varargin)
 %                         jsondecode, if presents (MATLAB R2016b or Octave
 %                         6) first. If jsondecode does not exist or failed,
 %                         this function falls back to the jsonlab parser
+%           DataReplace [1|0]: if set to 1 (default), the values an in-place
+%                         update moved after the document (JData _DataReplace_
+%                         stubs and their replacement records) are put back in
+%                         their places and the records are not returned as roots;
+%                         see jdreplace
 %           MmapOnly [0|1]: if set to 1, this function only returns mmap
 %           MMapInclude 'str1' or  {'str1','str2',..}: if provided, the
 %                         returned mmap will be filtered by only keeping
@@ -350,6 +355,10 @@ if needmmap
     mmap = filterjsonmmap(mmap, jsonopt('MMapExclude', {}, opt), 0);
     mmap = filterjsonmmap(mmap, jsonopt('MMapInclude', {}, opt), 1);
     mmap = cellfun(@(x) {x{1}, x{2}(1:(2 + int8(length(x{2}) >= 3 && (x{2}(3) > 0))))}, mmap, 'UniformOutput', false);
+end
+if (iscell(data) && jsoncount > 1 && jsonopt('DataReplace', 1, opt) == 1)
+    % values moved by in-place updates (JData _DataReplace_ stubs) put back, their records dropped
+    data = jdreplace(data, opt);
 end
 if (jsonopt('JDataDecode', 1, opt) == 1)
     try

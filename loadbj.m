@@ -58,6 +58,11 @@ function [data, mmap] = loadbj(fname, varargin)
 %                         for output format, it is incompatible with all
 %                         previous releases; if old output is desired,
 %                         please set FormatVersion to 1.9 or earlier.
+%           DataReplace [1|0]: if set to 1 (default), the values an in-place
+%                         update moved after the document (JData _DataReplace_
+%                         stubs and their replacement records) are put back in
+%                         their places and the records are not returned as roots;
+%                         see jdreplace
 %           MmapOnly [0|1]: if set to 1, this function only returns mmap
 %           MMapInclude 'str1' or  {'str1','str2',..}: if provided, the
 %                         returned mmap will be filtered by only keeping
@@ -240,6 +245,10 @@ if needmmap
     mmap = mmap';
     mmap = filterjsonmmap(mmap, jsonopt('MMapExclude', {}, opt), 0);
     mmap = filterjsonmmap(mmap, jsonopt('MMapInclude', {}, opt), 1);
+end
+if (iscell(data) && jsoncount > 1 && jsonopt('DataReplace', 1, opt) == 1)
+    % values moved by in-place updates (JData _DataReplace_ stubs) put back, their records dropped
+    data = jdreplace(data, opt);
 end
 if (jsonopt('JDataDecode', 1, varargin{:}) == 1)
     try
