@@ -4860,6 +4860,37 @@ if (ismember('jdata4', tests))
     test_jsonlab('asymmetric nd chunks roundtrip', @savejson, isequaln(dec_asym, big3d), '[true]', 'compact', 1);
     clear enc_asym dec_asym;
 
+    %% --- _ArrayShuffle_: bytes regrouped by position before compressing (as jdi writes) ---
+    shuf4 = @(b) reshape(reshape(b, 4, []).', 1, []);
+    rowbytes = typecast(reshape(permute(big3d, [3 2 1]), 1, []), 'uint8');
+    enc_sh = struct('x_ArrayType_', 'single', 'x_ArraySize_', [5 12 10], 'x_ArrayZipType_', 'zlib', ...
+                    'x_ArrayZipSize_', [1 600], 'x_ArrayShuffle_', 4, 'x_ArrayZipData_', zlibencode(shuf4(rowbytes)));
+    test_jsonlab('shuffled payload decoded', @savejson, ...
+                 isequal(jdatadecode(enc_sh, 'base64', 0, 'prefix', 'x'), big3d), '[true]', 'compact', 1);
+    enc_sh.x_ArrayShuffle_ = -4;
+    try
+        jdatadecode(enc_sh, 'base64', 0, 'prefix', 'x');
+        bitshuffle_err = false;
+    catch
+        bitshuffle_err = true;
+    end
+    test_jsonlab('bit-wise shuffle refused', @savejson, bitshuffle_err, '[true]', 'compact', 1);
+    % N-D tiles of a column-major array (_ArrayOrder_ "c"): grid and tiles column-major, each tile
+    % shuffled on its own
+    tiles_sh = cell(1, 4);
+    [ti, tj, tk] = ndgrid(1, 1:2, 1:2);
+    for ci = 1:4
+        tile = big3d(:, (tj(ci) - 1) * 6 + (1:6), (tk(ci) - 1) * 5 + (1:5));
+        tiles_sh{ci} = zlibencode(shuf4(typecast(tile(:)', 'uint8')));
+    end
+    enc_shc = struct('x_ArrayType_', 'single', 'x_ArraySize_', [5 12 10], 'x_ArrayOrder_', 'c', ...
+                     'x_ArrayZipType_', 'zlib', 'x_ArrayZipSize_', [1 600], 'x_ArrayShuffle_', 4, ...
+                     'x_ArrayChunks_', [5 6 5]);
+    enc_shc.x_ArrayZipData_ = tiles_sh;
+    test_jsonlab('shuffled column-major tiles decoded', @savejson, ...
+                 isequal(jdatadecode(enc_shc, 'base64', 0, 'prefix', 'x'), big3d), '[true]', 'compact', 1);
+    clear shuf4 rowbytes enc_sh enc_shc tiles_sh ti tj tk tile bitshuffle_err;
+
     %% --- _ArrayChunks_ with sparse real arrays (1-D) ---
     sp2d = sparse([1 3 5], [2 4 6], [10 20 30], 6, 8);  % 6x8 sparse, 3 nonzeros
     enc_sp1d = jdataencode(sp2d, 'formatversion', 4, 'compression', 'zlib', ...

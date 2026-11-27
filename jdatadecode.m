@@ -135,6 +135,7 @@ if ~isfield(opt, 'fullarrayshape_')
     opt.N_ArrayUnits_ = [prefix '_ArrayUnits_'];
     opt.N_ArrayFillValue_ = [prefix '_ArrayFillValue_'];
     opt.N_ArrayChunks_ = [prefix '_ArrayChunks_'];
+    opt.N_ArrayShuffle_ = [prefix '_ArrayShuffle_'];
     opt.N_TableIndex_ = [prefix '_TableIndex_'];
     opt.N_TableSortOrder_ = [prefix '_TableSortOrder_'];
     opt.N_DataSchema_ = [prefix '_DataSchema_'];
@@ -184,6 +185,7 @@ if (~isfield(data, opt.N_ArrayType_) && isfield(data, 'x_ArrayType_'))
     opt.N_ArrayUnits_ = 'x_ArrayUnits_';
     opt.N_ArrayFillValue_ = 'x_ArrayFillValue_';
     opt.N_ArrayChunks_ = 'x_ArrayChunks_';
+    opt.N_ArrayShuffle_ = 'x_ArrayShuffle_';
     opt.N_TableIndex_ = 'x_TableIndex_';
     opt.N_TableSortOrder_ = 'x_TableSortOrder_';
     opt.N_DataSchema_ = 'x_DataSchema_';
@@ -221,6 +223,7 @@ N_ArrayFillValue = opt.N_ArrayFillValue_;
 N_ArrayCoords = opt.N_ArrayCoords_;
 N_ArrayUnits = opt.N_ArrayUnits_;
 N_ArrayChunks = opt.N_ArrayChunks_;
+N_ArrayShuffle = opt.N_ArrayShuffle_;
 N_TableIndex = opt.N_TableIndex_;
 N_TableSortOrder = opt.N_TableSortOrder_;
 
@@ -300,6 +303,20 @@ if (isfield(data, N_ArrayType) && (isfield(data, N_ArrayData) || (isfield(data, 
                     case 'float64'
                         arraytype = 'double';
                 end
+                % _ArrayShuffle_: the bytes of each payload (each chunk) were
+                % regrouped by byte position before compressing; put back
+                % after inflating, before the bytes become numbers
+                nshuffle = 0;
+                if (isfield(data, N_ArrayShuffle) && ~isempty(data(j).(N_ArrayShuffle)))
+                    nshuffle = double(data(j).(N_ArrayShuffle)(1));
+                    if (nshuffle < 0)
+                        error('bit-wise shuffled payloads (_ArrayShuffle_ < 0) are not supported');
+                    end
+                end
+                if (nshuffle > 1)
+                    inflate = decompfun;
+                    decompfun = @(blob, varargin) unshuffle_(inflate(blob, varargin{:}), nshuffle);
+                end
                 chartype = 0;
                 if (strcmp(arraytype, 'char') || strcmp(arraytype, 'logical'))
                     chartype = 1 + strcmp(arraytype, 'logical');   % 1: char, 2: logical
@@ -339,6 +356,14 @@ if (isfield(data, N_ArrayType) && (isfield(data, N_ArrayData) || (isfield(data, 
                             ndim = numel(origsize);
                             chunkshape_perm = fliplr(chunkshape);          % permuted-space chunk
                             arrsize_perm = fliplr(origsize);               % e.g. [5,4,3]
+                            % _ArrayOrder_ "c": the grid and each tile are column-major
+                            % (chunk extension 3.3), MATLAB's own order, so nothing is
+                            % flipped and the buffer below is the column-major one
+                            if (isfield(data, N_ArrayOrder) && ~isempty(data(j).(N_ArrayOrder)) && ...
+                                any(data(j).(N_ArrayOrder)(1) == 'cC'))
+                                chunkshape_perm = chunkshape;
+                                arrsize_perm = origsize;
+                            end
                             chunkshape_perm(end + 1:ndim) = arrsize_perm(numel(chunkshape_perm) + 1:end);
                             chunkshape_perm = min(chunkshape_perm, arrsize_perm);
                             nchunks_nd = ceil(arrsize_perm ./ chunkshape_perm);
@@ -954,6 +979,17 @@ catch
     val = jsonpath(data, jpath);
 end
 
+end
+
+%% -------------------------------------------------------------------------
+function buf = unshuffle_(buf, nbyte)
+% undo the byte shuffle of _ArrayShuffle_: the shuffled stream holds byte 1
+% of every element, then byte 2 of every element, and so on; a payload whose
+% length is not a multiple of the element size was stored unshuffled
+buf = buf(:)';
+if (nbyte > 1 && mod(numel(buf), nbyte) == 0)
+    buf = reshape(reshape(buf, [], nbyte).', 1, []);
+end
 end
 
 %% -------------------------------------------------------------------------
