@@ -420,12 +420,21 @@ end
 
 cc = inputstr(pos);
 endpos = [];
+strdone = false;
 
 if cc ~= ']'
     try
         if opt.fastarrayparser >= 1 && arraydepth >= opt.fastarrayparser
             [endpos, maxlevel] = fast_match_bracket(opt.arraytoken_, opt.arraytokenidx_, pos);
-            if ~isempty(endpos)
+            % a list of plain strings (base64 chunks, labels): split at its quotes, without
+            % copying the whole list through regexprep and eval as the general path does
+            if ~isempty(endpos) && cc == '"' && opt.parsestringarray == 0
+                [object, strdone] = plain_strings_(inputstr, pos, endpos);
+                if strdone
+                    pos = endpos;
+                end
+            end
+            if ~isempty(endpos) && ~strdone
                 arraystr = ['[' inputstr(pos:endpos)];
                 arraystr = sscanf_prep(arraystr);
                 if isempty(find(arraystr == '"', 1))
@@ -474,7 +483,7 @@ if cc ~= ']'
                 end
             end
         end
-        if ~isempty(endpos) && isempty(regexp(arraystr, '[:\(]', 'once'))
+        if ~strdone && ~isempty(endpos) && isempty(regexp(arraystr, '[:\(]', 'once'))
             arraystr = strrep(strrep(arraystr, '[', '{'), ']', '}');
             if opt.parsestringarray == 0
                 arraystr = strrep(arraystr, '"', '''');
@@ -956,6 +965,42 @@ newstr = [parts{1:np}];
 
 %% -------------------------------------------------------------------------
 
+function [object, ok] = plain_strings_(inputstr, pos, endpos)
+% the items of a JSON array inputstr(pos:endpos) that is a list of strings without escapes
+% (endpos at its ']'): a 1xN cell of char, as the eval path gives; ok is false (and the
+% general path is used) for anything else, and for strings the parser turns into numbers
+object = {};
+seg = inputstr(pos:endpos);
+ok = ~any(seg == '\');
+if ~ok
+    return
+end
+q = find(seg == '"');
+nq = numel(q);
+if nq < 2 || mod(nq, 2)
+    ok = false;
+    return
+end
+mark = zeros(1, numel(seg) + 1);
+mark(q(1:2:end) + 1) = 1;              % inside a string: after an opening quote ...
+mark(q(2:2:end)) = -1;                 % ... up to its closing one
+outside = seg(~cumsum(mark(1:end - 1)) & seg ~= '"');
+ok = sum(outside == ',') == nq / 2 - 1 && sum(outside == ']') == 1 && outside(end) == ']' && ...
+     all(outside == ',' | outside == ']' | outside == ' ' | outside == char(9) | outside == char(10) | outside == char(13));
+if ~ok
+    return
+end
+starts = q(1:2:end) + 1;
+lens = q(2:2:end) - starts;
+object = cell(1, nq / 2);
+for k = 1:nq / 2
+    object{k} = seg(starts(k):starts(k) + lens(k) - 1);
+    if (lens(k) == 5 || lens(k) == 6) && any(strcmp(object{k}, {'_NaN_', '_Inf_', '-_Inf_'}))
+        ok = false;                    % "_NaN_" and the like are numbers to the parser
+        object = {};
+        return
+    end
+end
 
 %% -------------------------------------------------------------------------
 
