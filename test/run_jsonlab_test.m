@@ -4908,6 +4908,38 @@ if (ismember('jdata4', tests))
                  '[true]', 'compact', 1);
     clear v1d enc_1d;
 
+    %% --- ArrayChunks 'auto': N-D tiles for dense arrays of 2 MiB or more (as jdi/pyjdata) ---
+    big_auto = single(reshape(mod(0:719999, 977), 100, 90, 80));      % 2.75 MiB
+    enc_auto = jdataencode(big_auto, 'formatversion', 4, 'compression', 'zlib', ...
+                           'arraychunks', 'auto', 'base64', 0, 'prefix', 'x');
+    test_jsonlab('auto chunks tile shape', @savejson, enc_auto.x_ArrayChunks_, '[32,32,32]', 'compact', 1);
+    test_jsonlab('auto chunks tile count', @savejson, numel(enc_auto.x_ArrayZipData_), '[36]', 'compact', 1);
+    test_jsonlab('auto chunks roundtrip', @savejson, ...
+                 isequal(jdatadecode(enc_auto, 'base64', 0, 'prefix', 'x'), big_auto), '[true]', 'compact', 1);
+    test_jsonlab('auto chunks via savebj/loadbj', @savejson, ...
+                 isequal(loadbj(savebj('', big_auto, 'compression', 'zlib', 'arraychunks', 'auto')), big_auto), '[true]', 'compact', 1);
+    enc_auto = jdataencode(big3d, 'formatversion', 4, 'compression', 'zlib', 'arraychunks', 'auto', 'prefix', 'x');
+    test_jsonlab('auto chunks: small array one payload', @savejson, ...
+                 ~isfield(enc_auto, 'x_ArrayChunks_') && ~iscell(enc_auto.x_ArrayZipData_), '[true]', 'compact', 1);
+    enc_auto = jdataencode(complex(big_auto(1:60, :, :), 1), 'formatversion', 4, 'compression', 'zlib', ...
+                           'arraychunks', 'auto', 'prefix', 'x');
+    test_jsonlab('auto chunks complex counts both parts', @savejson, enc_auto.x_ArrayChunks_, '[32,32,32]', 'compact', 1);
+    try
+        jdataencode(big_auto, 'formatversion', 4, 'compression', 'zlib', 'arraychunks', 'tiles');
+        auto_err = false;
+    catch
+        auto_err = true;
+    end
+    test_jsonlab('auto chunks: other strings refused', @savejson, auto_err, '[true]', 'compact', 1);
+    m2d_auto = int16(reshape(mod(0:1399999, 1001), 2000, 700) - 500);   % 2.67 MiB matrix
+    enc_auto = jdataencode(m2d_auto, 'formatversion', 4, 'compression', 'zlib', 'arraychunks', 'auto', 'prefix', 'x');
+    test_jsonlab('auto chunks tile a large matrix', @savejson, enc_auto.x_ArrayChunks_, '[512,512]', 'compact', 1);
+    test_jsonlab('auto chunks matrix via savebj/loadbj', @savejson, ...
+                 isequal(loadbj(savebj('', m2d_auto, 'compression', 'zlib', 'arraychunks', 'auto')), m2d_auto), '[true]', 'compact', 1);
+    enc_auto = jdataencode(m2d_auto(1:100, :), 'formatversion', 4, 'compression', 'zlib', 'arraychunks', 'auto', 'prefix', 'x');
+    test_jsonlab('auto chunks leave a small matrix native', @savejson, isnumeric(enc_auto), '[true]', 'compact', 1);
+    clear big_auto enc_auto auto_err m2d_auto;
+
     %% --- _ArrayChunks_ with sparse real arrays (1-D) ---
     sp2d = sparse([1 3 5], [2 4 6], [10 20 30], 6, 8);  % 6x8 sparse, 3 nonzeros
     enc_sp1d = jdataencode(sp2d, 'formatversion', 4, 'compression', 'zlib', ...

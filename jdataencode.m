@@ -63,11 +63,15 @@ function jdata = jdataencode(data, varargin)
 %                  range/identity/zero, _ArrayCoords_, _ArrayUnits_,
 %                  _ArrayFillValue_, _TableIndex_, _TableSortOrder_,
 %                  _EnumKey_/_EnumValue_ (categorical), _ArrayChunks_.
-%         ArrayChunks: [[]|int] when set to a positive integer and
-%                  Compression is also set, split the pre-processed array
-%                  buffer into 1-D segments of this many elements and
-%                  compress each independently (FormatVersion>=4 only).
-%                  _ArrayZipData_ then becomes a cell array of payloads.
+%         ArrayChunks: [[]|int|shape|'auto'] when Compression is also set,
+%                  compress in chunks (FormatVersion>=4 only; _ArrayZipData_
+%                  then becomes a cell array of payloads): a positive integer
+%                  splits the pre-processed array buffer into 1-D segments of
+%                  this many elements; a vector gives N-D tiles in _ArraySize_
+%                  order; 'auto' picks N-D tiles of about 256 KiB (arrays up
+%                  to 64 MiB) or 1 MiB (larger ones) for dense arrays of 2 MiB
+%                  or more, one payload for the rest (the same tile shapes as
+%                  jdi's chunks="auto" and pyjdata's chunks="auto")
 %
 % example:
 %     jd=jdataencode(struct('a',rand(5)+1i*rand(5),'b',[],'c',sparse(5,5)))
@@ -422,10 +426,18 @@ if (opt.usearrayshape && ndims(item) == 2 && ~isvector(item))
     end
 end
 
+% a real vector or matrix stays native (savebj/savejson compress it whole) unless it is
+% to be compressed in chunks: ArrayChunks, and for 'auto' only when tiles are chosen
+wantchunks = opt.formatversion >= 4 && ~isempty(zipmethod) && numel(item) > minsize && ...
+             ~isempty(opt.arraychunks) && isnumeric(item) && ~issparse(item);
+if (wantchunks && (ischar(opt.arraychunks) || isa(opt.arraychunks, 'string')) && strcmpi(char(opt.arraychunks), 'auto'))
+    wantchunks = ~isempty(autochunks_(size(item), numel(typecast(cast(0, class(item)), 'uint8'))));
+end
+
 % no encoding for char arrays or non-sparse real vectors (already handled struct creation above)
 if (isempty(item) || isa(item, 'string') || ischar(item) || opt.nestarray || ...
     ((isvector(item) || ndims(item) == 2) && isreal(item) && ~issparse(item) && ...
-     ~opt.annotatearray))
+     ~opt.annotatearray && ~wantchunks))
     newitem = item;
     return
 end
@@ -490,8 +502,20 @@ if (~isempty(zipmethod) && numel(item) > minsize)
         compfun = str2func([zipmethod 'encode']);
     end
     newitem.(opt.N_ArrayZipType) = lower(zipmethod);
-    if (opt.formatversion >= 4 && ~isempty(opt.arraychunks) && isfield(newitem, opt.N_ArrayData))
-        chunkshape = double(opt.arraychunks(:)');
+    chunkspec = opt.arraychunks;
+    if (ischar(chunkspec) || isa(chunkspec, 'string'))
+        if (~strcmpi(char(chunkspec), 'auto'))
+            error('ArrayChunks must be ''auto'', a number or a shape');
+        end
+        % dense arrays only: sparse and shaped ones keep one payload
+        chunkspec = [];
+        if (~issparse(item) && ~isfield(newitem, opt.N_ArrayIsSparse) && ~isfield(newitem, opt.N_ArrayShape))
+            elembytes = numel(typecast(cast(0, class(item)), 'uint8')) * (1 + ~isreal(item));
+            chunkspec = autochunks_(double(newitem.(opt.N_ArraySize)), elembytes);
+        end
+    end
+    if (opt.formatversion >= 4 && ~isempty(chunkspec) && isfield(newitem, opt.N_ArrayData))
+        chunkshape = double(chunkspec(:)');
         if (numel(chunkshape) == 1)
             % 1-D chunking: split flat pre-processed buffer into equal segments
             arrdata = rowmajor(newitem.(opt.N_ArrayData));
@@ -694,6 +718,45 @@ try
 catch
     error('any2jd: failed to convert object of type %s', class(item));
 end
+
+%% -------------------------------------------------------------------------
+function cs = autochunks_(dims, elembytes)
+% the N-D tile shape of ArrayChunks='auto' for an array of size dims (in _ArraySize_
+% order) and elembytes bytes per element: [] (one payload) for arrays of fewer than 2
+% dimensions or under 2 MiB; else tiles of about 256 KiB (up to 64 MiB) or 1 MiB;
+% dimensions shorter than an even share are taken whole and the rest shared out among
+% the others, each edge a power of two (nearest by its logarithm)
+dims = double(dims(:)');
+nd = numel(dims);
+es = max(1, elembytes);
+nbytes = es * prod(dims);
+cs = [];
+if (nd < 2 || nbytes < 2 * 1048576)
+    return
+end
+if (nbytes <= 64 * 1048576)
+    left = 262144 / es;
+else
+    left = 1048576 / es;
+end
+cs = zeros(1, nd);
+nopen = nd;
+edge = 1;
+again = true;
+while (again && nopen > 0)
+    again = false;
+    edge = max(left, 1) ^ (1 / nopen);
+    for k = 1:nd
+        if (cs(k) == 0 && dims(k) <= edge)
+            cs(k) = max(1, dims(k));
+            left = left / cs(k);
+            nopen = nopen - 1;
+            again = true;
+        end
+    end
+end
+e = 2 ^ min(62, max(0, floor(log2(edge) + 0.5)));
+cs(cs == 0) = min(e, dims(cs == 0));
 
 %% -------------------------------------------------------------------------
 
