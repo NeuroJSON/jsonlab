@@ -453,6 +453,7 @@ if ~isempty(type)
     end
 end
 
+itemarrays = (cc == '[');  % the items are arrays themselves
 if cc ~= ']'
     while 1
         if needmmap
@@ -487,31 +488,34 @@ end
 if opt.simplifycell
     % (empty items are not joined: n of them would become one n-by-0-by-0 array, as loadjson keeps them)
     if (iscell(object) && ~isempty(object) && isnumeric(object{1}) && ~isempty(object{1}))
-        if (all(cellfun(@(e) isequal(size(object{1}), size(e)), object(2:end))))
+        % (all numbers: a char 'x' among them would otherwise join as the number 120)
+        if (all(cellfun(@(e) isequal(size(object{1}), size(e)), object(2:end))) && all(cellfun(@isnumeric, object)))
+            oldobj = object;
             try
-                oldobj = object;
-                if (iscell(object) && length(object) > 1 && ndims(object{1}) >= 2)
-                    catdim = size(object{1});
-                    catdim = ndims(object{1}) - (catdim(end) == 1) + 1;
-                    if (~all(cellfun(@(e) isa(e, class(object{1})), object(2:end))))
-                        tmp = cellfun(@double, object, 'UniformOutput', false);
-                        object = cat(catdim, tmp{:});
-                    else
-                        object = cat(catdim, object{:});
-                    end
-                    object = permute(object, ndims(object):-1:1);
-                else
-                    object = cell2mat(object')';
+                if (~all(cellfun(@(e) isa(e, class(object{1})), object(2:end))))
+                    object = cellfun(@double, object, 'UniformOutput', false);
                 end
-                if (iscell(oldobj) && isstruct(object) && numel(object) > 1 && opt.simplifycellarray == 0)
+                % arrays nest in row-major order: n items of shape [d1,...,dk] make an
+                % n-by-d1-by-...-by-dk array; a list of numbers is a row, and a list of
+                % one-number lists a column, as loadjson gives them
+                item = object{1};
+                if (~itemarrays)
+                    object = reshape([object{:}], 1, []);
+                elseif (isscalar(item))
+                    object = reshape([object{:}], [], 1);
+                elseif (ismatrix(item) && size(item, 1) == 1)
+                    object = vertcat(object{:});
+                else
+                    nd = ndims(item);
+                    object = permute(cat(nd + 1, object{:}), [nd + 1, 1:nd]);
+                end
+                if (isstruct(object) && numel(object) > 1 && opt.simplifycellarray == 0)
                     object = oldobj;
                 end
             catch
+                object = oldobj;
             end
         end
-    end
-    if (~iscell(object) && size(object, 1) > 1 && ndims(object) == 2)
-        object = object';
     end
 end
 

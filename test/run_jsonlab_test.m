@@ -319,6 +319,13 @@ if (ismember('bj', tests))
                  '{U<2>_iU<1>U<2>i_SU<3>str}', 'debug', 1);
     test_jsonlab('optimized 2D row-major array', @savebj, loadbj(['[$i#[$U#U' char([2 2 3 61 62 65 66 67 68])]), '[$U#[$U#U<2><2><3><61><62><65><66><67><68>', 'debug', 1);
     test_jsonlab('optimized 2D column-major array', @savebj, loadbj(['[$U#[[$U#U' char([2 2 3]) ']' char([61 62 65 66 67 68])]), '[$U#[$U#U<2><2><3><61><65><67><62><66><68>', 'debug', 1);
+    % nested lists are row-major: each inner list is a row (as loadjson reads them)
+    test_jsonlab('nested lists as a 2D array', @savejson, loadbj(['[[U' char(1) 'U' char(2) '][U' char(3) 'U' char(4) ']]']), '[[1,2],[3,4]]', 'compact', 1);
+    test_jsonlab('nested lists as a 3x2 array', @savejson, loadbj(['[[U' char(1) 'U' char(2) '][U' char(3) 'U' char(4) '][U' char(5) 'U' char(6) ']]']), '[[1,2],[3,4],[5,6]]', 'compact', 1);
+    test_jsonlab('nested lists as a 3D array', @savejson, loadbj(['[[[U' char(1) 'U' char(2) '][U' char(3) 'U' char(4) ']][[U' char(5) 'U' char(6) '][U' char(7) 'U' char(8) ']]]']), '{"_ArrayType_":"uint8","_ArraySize_":[2,2,2],"_ArrayData_":[1,2,3,4,5,6,7,8]}', 'compact', 1);
+    test_jsonlab('nested one-number lists as a column', @savejson, loadbj(['[[U' char(1) '][U' char(2) ']]']), '[[1],[2]]', 'compact', 1);
+    test_jsonlab('nested lists of mixed types', @savejson, loadbj(['[[U' char(1) 'D' char([0 0 0 0 0 0 248 63]) '][U' char(3) 'U' char(4) ']]']), '[[1,1.5],[3,4]]', 'compact', 1);
+    test_jsonlab('a char in a list is not joined as a number', @savejson, loadbj(['[[U' char(1) 'C' 'x][U' char(2) 'C' 'y]]']), '[[1,"x"],[2,"y"]]', 'compact', 1);
 
     test_jsonlab('single byte', @savebj, loadbj(['B' char(65)]), 'C<65>', 'debug', 1);
     test_jsonlab('byte 1D vector', @savebj, loadbj(['[$B#U' char([3 61 62 65])]), 'SU<3>=>A', 'debug', 1);
