@@ -849,6 +849,7 @@ if (isfield(data, N_EnumKey) && isfield(data, N_EnumValue))
         if (~iscell(enumkeys))
             enumkeys = num2cell(enumkeys);
         end
+        rawkeys = enumkeys;
         % ensure all keys are char strings (categorical requires string categories)
         for ki = 1:numel(enumkeys)
             ek = enumkeys{ki};
@@ -870,7 +871,20 @@ if (isfield(data, N_EnumKey) && isfield(data, N_EnumValue))
         origsize = size(enumvals);
         valueset = 1:numel(enumkeys);
         isordered = isfield(data, N_EnumOrdered) && data(j).(N_EnumOrdered);
-        if (isordered)
+        if (exist('categorical') == 0)
+            % Octave has no categorical: the values themselves, [] for a missing one (code 0)
+            vals = cell(origsize);
+            for k = 1:numel(enumvals)
+                if (enumvals(k) >= 1 && enumvals(k) <= numel(rawkeys))
+                    ek = rawkeys{enumvals(k)};
+                    if (iscell(ek) && numel(ek) == 1)
+                        ek = ek{1};
+                    end
+                    vals{k} = ek;
+                end
+            end
+            newdata{j} = vals;
+        elseif (isordered)
             newdata{j} = reshape(categorical(enumvals(:)', valueset, enumkeys, 'Ordinal', true), origsize);
         else
             newdata{j} = reshape(categorical(enumvals(:)', valueset, enumkeys), origsize);

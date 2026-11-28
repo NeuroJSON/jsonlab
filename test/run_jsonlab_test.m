@@ -5525,6 +5525,10 @@ if (ismember('specfix', tests))
         t = loadjson(tjs);
         test_jsonlab('_TableData_ without table stays a struct', @savejson, isstruct(t) && numel(fieldnames(t)) == 3, '[true]', 'compact', 1);
     end
+    if (exist('categorical') == 0)
+        test_jsonlab('enum without categorical as a cell of values', @savejson, ...
+                     loadjson('{"_EnumKey_":["lo","hi"],"_EnumValue_":[1,2,0,1]}'), '["lo","hi",[],"lo"]', 'compact', 1);
+    end
 
     [~, mm] = loadbj(char(['{' 'U' 1 'a' 'N' 'N' 'N' 'U' 7 'U' 3 'a.b' 'U' 2 'U' 0 'U' 9 '}']));
     test_jsonlab('loadbj mmap: start after no-ops, escaped and empty names', @savejson, mm, ...
