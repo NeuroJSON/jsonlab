@@ -659,7 +659,11 @@ if (isfield(data, N_ArrayType) && (isfield(data, N_ArrayData) || (isfield(data, 
                 ndata = cast(hankel(hc, hr), arraytypestr);
             elseif (strcmpi(shapeid{1}, 'range'))
                 if (size(arraydata, 2) == 1)
-                    % 1-D range: _ArrayData_ = [start; end] (2x1 after .')
+                    % 1-D range: _ArrayData_ = [start; end] (2x1 after .'); a one-element
+                    % _ArraySize_ ([N], as the specification's example has it) is a row
+                    if (numel(arraysize) == 1)
+                        arraysize = [1 arraysize];
+                    end
                     ndata = cast(reshape(linspace(double(arraydata(1)), double(arraydata(2)), prod(arraysize)), arraysize), arraytypestr);
                 else
                     % N-D separable grid: _ArrayData_ is 2 x ndim after .'
