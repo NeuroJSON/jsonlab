@@ -5507,6 +5507,25 @@ if (ismember('specfix', tests))
                      isa(x.c, 'categorical') && isequal(cellstr(x.c(:))', {'a', 'b', 'b', 'a'}), '[true]', 'compact', 1);
     end
 
+    % tables: a structure of arrays (_TableData_), an array of records in it, and records
+    % stored as an annotated array; Octave has no table and keeps the struct
+    tjs = ['{"_TableData_":{"name":["a","b"],"age":{"_ArrayType_":"int16","_ArraySize_":[2],"_ArrayData_":[1,2]}},' ...
+           '"_TableRows_":["r1","r2"],"_TableIndex_":"name"}'];
+    rjs = '{"_TableCols_":["x","y"],"_TableRecords_":{"_ArrayType_":"double","_ArraySize_":[2,2],"_ArrayData_":[1,2,3,4]}}';
+    if (exist('cell2table') ~= 0)
+        t = loadjson(tjs);
+        test_jsonlab('_TableData_ columns as a table', @savejson, istable(t) && isequal(t.age, int16([1; 2])) && ...
+                     isequal(t.name, {'a'; 'b'}) && isequal(t.Properties.RowNames, {'r1'; 'r2'}) && ...
+                     isequal(t.Properties.UserData.TableIndex, 'name'), '[true]', 'compact', 1);
+        t = loadjson('{"_TableData_":[{"a":1,"b":"x"},{"a":2,"b":"y"}]}');
+        test_jsonlab('_TableData_ records as a table', @savejson, istable(t) && isequal(t.a, [1; 2]), '[true]', 'compact', 1);
+        t = loadjson(rjs);
+        test_jsonlab('_TableRecords_ as an annotated array', @savejson, istable(t) && isequal(t.y, [2; 4]), '[true]', 'compact', 1);
+    else
+        t = loadjson(tjs);
+        test_jsonlab('_TableData_ without table stays a struct', @savejson, isstruct(t) && numel(fieldnames(t)) == 3, '[true]', 'compact', 1);
+    end
+
     [~, mm] = loadbj(char(['{' 'U' 1 'a' 'N' 'N' 'N' 'U' 7 'U' 3 'a.b' 'U' 2 'U' 0 'U' 9 '}']));
     test_jsonlab('loadbj mmap: start after no-ops, escaped and empty names', @savejson, mm, ...
                  '[["$",[1,21]],["$.a",[8,2,3]],["$[''a.b'']",[15,2]],["$['''']",[19,2]]]', 'compact', 1);

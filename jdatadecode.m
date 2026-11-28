@@ -123,6 +123,7 @@ if ~isfield(opt, 'fullarrayshape_')
     opt.N_TableRecords_ = [prefix '_TableRecords_'];
     opt.N_TableRows_ = [prefix '_TableRows_'];
     opt.N_TableCols_ = [prefix '_TableCols_'];
+    opt.N_TableData_ = [prefix '_TableData_'];
     opt.N_MapData_ = [prefix '_MapData_'];
     opt.N_GraphNodes_ = [prefix '_GraphNodes_'];
     opt.N_GraphEdges_ = [prefix '_GraphEdges_'];
@@ -187,6 +188,7 @@ if (~isfield(data, opt.N_ArrayType_) && isfield(data, 'x_ArrayType_'))
     opt.N_ArrayChunks_ = 'x_ArrayChunks_';
     opt.N_ArrayShuffle_ = 'x_ArrayShuffle_';
     opt.N_TableIndex_ = 'x_TableIndex_';
+    opt.N_TableData_ = 'x_TableData_';
     opt.N_TableSortOrder_ = 'x_TableSortOrder_';
     opt.N_DataSchema_ = 'x_DataSchema_';
     opt.N_EnumKey_ = 'x_EnumKey_';
@@ -741,12 +743,19 @@ end
 
 %% handle table data
 N_TableRecords = opt.N_TableRecords_;
-if (isfield(data, N_TableRecords))
+% (Octave has no table: a table stays the struct it is stored as)
+hastable = (exist('cell2table') ~= 0);
+if (hastable && isfield(data, N_TableRecords))
+    decoded = newdata;
     newdata = cell(len, 1);
     N_TableRows = opt.N_TableRows_;
     N_TableCols = opt.N_TableCols_;
     for j = 1:len
         ndata = data(j).(N_TableRecords);
+        if (isstruct(decoded) && isfield(decoded, N_TableRecords) && ~isstruct(decoded(j).(N_TableRecords)))
+            % the records as decoded above: an annotated (e.g. compressed) 2-D array
+            ndata = decoded(j).(N_TableRecords);
+        end
         if (iscell(ndata))
             if (iscell(ndata{1}))
                 rownum = length(ndata);
@@ -781,6 +790,28 @@ if (isfield(data, N_TableRecords))
                 newdata{j}.Properties.UserData = struct;
             end
             newdata{j}.Properties.UserData.TableSortOrder = data(j).(N_TableSortOrder);
+        end
+    end
+    if (len == 1)
+        newdata = newdata{1};
+    end
+end
+
+%% a table stored as a structure of arrays (columns) or an array of structures (rows)
+N_TableData = opt.N_TableData_;
+if (hastable && isfield(data, N_TableData))
+    decoded = newdata;
+    newdata = cell(len, 1);
+    for j = 1:len
+        if (isstruct(decoded) && isfield(decoded, N_TableData))
+            cols = decoded(j).(N_TableData);
+        else
+            cols = jdatadecode(data(j).(N_TableData), opt);
+        end
+        try
+            newdata{j} = jdatatable_(cols, data(j), opt);
+        catch
+            newdata{j} = decoded(j);
         end
     end
     if (len == 1)
@@ -1015,3 +1046,45 @@ end
 tf = ~isempty(v) && (islogical(v) || isnumeric(v)) && logical(v(1));
 end
 
+
+%% -------------------------------------------------------------------------
+function tab = jdatatable_(cols, raw, opt)
+% a decoded _TableData_ as a MATLAB table: a struct of columns (a 1-D column, decoded as a
+% row, becomes a table variable; an n-by-k column stays n-by-k) or an array of records;
+% _TableRows_ become the row names, _TableIndex_ and _TableSortOrder_ are kept in UserData
+if (isstruct(cols) && numel(cols) == 1)
+    names = fieldnames(cols);
+    tab = table();
+    for i = 1:numel(names)
+        v = cols.(names{i});
+        if (isvector(v) || isempty(v))
+            v = v(:);
+        end
+        tab.(names{i}) = v;
+    end
+    try
+        tab.Properties.VariableNames = cellfun(@decodevarname, names(:)', 'UniformOutput', false);
+    catch
+    end
+elseif (isstruct(cols))
+    tab = struct2table(cols(:));
+else
+    error('jdatadecode:table', '_TableData_ is neither columns nor records');
+end
+if (isfield(raw, opt.N_TableRows_) && ~isempty(raw.(opt.N_TableRows_)))
+    rows = jdatadecode(raw.(opt.N_TableRows_), opt);
+    if (isnumeric(rows))
+        rows = arrayfun(@num2str, rows, 'UniformOutput', false);
+    end
+    tab.Properties.RowNames = rows(:);
+end
+if (isfield(raw, opt.N_TableIndex_) && ~isempty(raw.(opt.N_TableIndex_)))
+    tab.Properties.UserData = struct('TableIndex', {raw.(opt.N_TableIndex_)});
+end
+if (isfield(raw, opt.N_TableSortOrder_) && ~isempty(raw.(opt.N_TableSortOrder_)))
+    if (isempty(tab.Properties.UserData))
+        tab.Properties.UserData = struct;
+    end
+    tab.Properties.UserData.TableSortOrder = raw.(opt.N_TableSortOrder_);
+end
+end
