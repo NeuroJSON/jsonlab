@@ -71,7 +71,7 @@ function jdata = jdataencode(data, varargin)
 %                  order; 'auto' picks N-D tiles of about 256 KiB (arrays up
 %                  to 64 MiB) or 1 MiB (larger ones) for dense arrays of 2 MiB
 %                  or more, one payload for the rest (the same tile shapes as
-%                  jdi's chunks="auto" and pyjdata's chunks="auto")
+%                  jdai's chunks="auto" and pyjdata's chunks="auto")
 %
 % example:
 %     jd=jdataencode(struct('a',rand(5)+1i*rand(5),'b',[],'c',sparse(5,5)))

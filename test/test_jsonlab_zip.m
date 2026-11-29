@@ -3,7 +3,7 @@ function test_jsonlab_zip(testname, fhandle, input, expected, varargin)
 % test_jsonlab_zip(testname, fhandle, input, expected, ...)
 %
 % Like test_jsonlab, for output holding a compressed _ArrayZipData_ payload. Encoders may
-% compress the same data to different (equally valid) bytes - zmat's zlib, or the jdi MEX
+% compress the same data to different (equally valid) bytes - zmat's zlib, or the jdai MEX
 % backend's own deflate - so the text outside the payload must match exactly, and the payload
 % must decompress to the same bytes as the expected one.
 %

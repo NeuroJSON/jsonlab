@@ -73,10 +73,10 @@ function output = savejson(rootname, obj, varargin)
 %           UnpackHex [1|0]: convert the 0x[hex code] output by loadjson
 %                         back to the string form
 %           SaveBinary [1|0]: 1 - save the JSON file in binary mode; 0 - text mode.
-%           Backend ['auto'|'mex'|'m']: 'auto' uses the compiled jdi MEX
-%                         backend (from the jdi library) when it is on the
+%           Backend ['auto'|'mex'|'m']: 'auto' uses the compiled jdai MEX
+%                         backend (from the jdai library) when it is on the
 %                         path and handles the options, else this file's
-%                         code; 'mex' requires jdi; 'm' never uses it
+%                         code; 'mex' requires jdai; 'm' never uses it
 %           Compact [0|1]: 1- out compact JSON format (remove all newlines and tabs)
 %           Compression  'zlib', 'gzip', 'lzma', 'lzip', 'lz4' or 'lz4hc': specify array
 %                         compression method; currently only supports 6 methods. The
@@ -157,19 +157,19 @@ else
     opt = varargin2struct(varargin{:});
 end
 
-% the compiled backend (the jdi MEX file, from the jdi library) when it is on the path: the same text,
+% the compiled backend (the jdai MEX file, from the jdai library) when it is on the path: the same text,
 % much faster; options and values it does not handle, and any error, fall back to the code below
 backend = lower(jsonopt('Backend', 'auto', opt));
-if (~strcmp(backend, 'm') && exist('jdi', 'file') == 3 && ischar(jsonopt('FileName', '', opt)))
+if (~strcmp(backend, 'm') && exist('jdai', 'file') == 3 && ischar(jsonopt('FileName', '', opt)))
     try
         mexroot = rootname;
         if (isempty(mexroot) && jsonopt('ForceRootName', 0, opt) && ~isstruct(obj) && ~iscell(obj))
             mexroot = varname;
         end
         if (nargout > 0 || isempty(jsonopt('FileName', '', opt)))
-            output = jdi('savejson', mexroot, obj, opt);
+            output = jdai('savejson', mexroot, obj, opt);
         else
-            jdi('savejson', mexroot, obj, opt);
+            jdai('savejson', mexroot, obj, opt);
         end
         return
     catch err

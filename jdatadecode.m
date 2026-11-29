@@ -687,7 +687,7 @@ if (isfield(data, N_ArrayType) && (isfield(data, N_ArrayData) || (isfield(data, 
             if (iscpx)
                 ndata = complex(ndata(1, :), ndata(2, :));
             end
-            % a one-element _ArraySize_ (a 1-D array, as jdi and numpy write it) is a row, as a
+            % a one-element _ArraySize_ (a 1-D array, as jdai and numpy write it) is a row, as a
             % 1-D typed array read by loadbj is: [N] taken as [1 N] before the row-major flip,
             % which would otherwise make it a column
             if (iscell(data(j).(N_ArraySize)))

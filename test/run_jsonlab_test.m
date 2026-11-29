@@ -4870,7 +4870,7 @@ if (ismember('jdata4', tests))
     test_jsonlab('asymmetric nd chunks roundtrip', @savejson, isequaln(dec_asym, big3d), '[true]', 'compact', 1);
     clear enc_asym dec_asym;
 
-    %% --- _ArrayShuffle_: bytes regrouped by position before compressing (as jdi writes) ---
+    %% --- _ArrayShuffle_: bytes regrouped by position before compressing (as jdai writes) ---
     shuf4 = @(b) reshape(reshape(b, 4, []).', 1, []);
     rowbytes = typecast(reshape(permute(big3d, [3 2 1]), 1, []), 'uint8');
     enc_sh = struct('x_ArrayType_', 'single', 'x_ArraySize_', [5 12 10], 'x_ArrayZipType_', 'zlib', ...
@@ -4901,7 +4901,7 @@ if (ismember('jdata4', tests))
                  isequal(jdatadecode(enc_shc, 'base64', 0, 'prefix', 'x'), big3d), '[true]', 'compact', 1);
     clear shuf4 rowbytes enc_sh enc_shc tiles_sh ti tj tk tile bitshuffle_err;
 
-    %% --- a one-element _ArraySize_ (1-D arrays from jdi/numpy) decodes as a row ---
+    %% --- a one-element _ArraySize_ (1-D arrays from jdai/numpy) decodes as a row ---
     v1d = single(1:400);
     enc_1d = struct('x_ArrayType_', 'single', 'x_ArraySize_', 400, 'x_ArrayZipType_', 'zlib', ...
                     'x_ArrayZipSize_', [1 400], 'x_ArrayZipData_', zlibencode(typecast(v1d, 'uint8')));
@@ -4918,7 +4918,7 @@ if (ismember('jdata4', tests))
                  '[true]', 'compact', 1);
     clear v1d enc_1d;
 
-    %% --- ArrayChunks 'auto': N-D tiles for dense arrays of 2 MiB or more (as jdi/pyjdata) ---
+    %% --- ArrayChunks 'auto': N-D tiles for dense arrays of 2 MiB or more (as jdai/pyjdata) ---
     big_auto = single(reshape(mod(0:719999, 977), 100, 90, 80));      % 2.75 MiB
     enc_auto = jdataencode(big_auto, 'formatversion', 4, 'compression', 'zlib', ...
                            'arraychunks', 'auto', 'base64', 0, 'prefix', 'x');
