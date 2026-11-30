@@ -41,6 +41,8 @@ function run_jsonlab_test(tests)
 %                   TableIndex, TableSortOrder, DataSchema, float16/32/64 aliases,
 %                   EnumKey/EnumValue/EnumOrdered, ArrayChunks)
 %         'jdictcorner': test jdict corner cases and edge conditions
+%         'msgpack': test loadmsgpack/savemsgpack (values, layout, PackedArray, the
+%                   0xc1 typed N-D arrays and containers of unknown length)
 %
 % license:
 %     BSD or GPL version 3, see LICENSE_{BSD,GPLv3}.txt files for details
@@ -52,7 +54,7 @@ if (nargin == 0)
     tests = {'js', 'jso', 'bj', 'bjo', 'bjsoa', 'bjsoastr', 'bjsoaadv', ...
              'jmap', 'bmap', 'jpath', 'jdict', 'bugs', 'yaml', 'yamlopt', ...
              'xarray', 'schema', 'jdictadv', 'schemaadv', 'kind', 'jdictedge', ...
-             'jdata4', 'jdictcorner', 'jdreplace', 'specfix'};
+             'jdata4', 'jdictcorner', 'jdreplace', 'specfix', 'msgpack'};
 end
 
 try
@@ -5593,4 +5595,131 @@ if (ismember('specfix', tests))
     end
 
     clear zip sp cx e z v lg x st js mm names ok bsl u8 bj mmv_a mmv_b ext fn;
+end
+
+if (ismember('msgpack', tests))
+    fprintf(sprintf('%s\n', char(ones(1, 79) * 61)));
+    fprintf('Test MessagePack reader/writer\n');
+    fprintf(sprintf('%s\n', char(ones(1, 79) * 61)));
+
+    mphex = @(x, varargin) sprintf('%02x', uint8(savemsgpack('', x, varargin{:})));
+    h2b = @(h) uint8(sscanf(h, '%2x')');
+    same = @(a, b) isequaln(a, b) && strcmp(class(a), class(b)) && isequal(size(a), size(b));
+
+    %% savemsgpack: the bytes (savebj's layout, one type per array)
+    test_jsonlab('msgpack positive fixint', @savejson, mphex(5), '"05"', 'compact', 1);
+    test_jsonlab('msgpack negative fixint', @savejson, mphex(-5), '"fb"', 'compact', 1);
+    test_jsonlab('msgpack uint8', @savejson, mphex(200), '"ccc8"', 'compact', 1);
+    test_jsonlab('msgpack int8', @savejson, mphex(-100), '"d09c"', 'compact', 1);
+    test_jsonlab('msgpack uint16', @savejson, mphex(1000), '"cd03e8"', 'compact', 1);
+    test_jsonlab('msgpack uint32', @savejson, mphex(70000), '"ce00011170"', 'compact', 1);
+    test_jsonlab('msgpack float64', @savejson, mphex(3.5), '"cb400c000000000000"', 'compact', 1);
+    test_jsonlab('msgpack float32', @savejson, mphex(single(1.5)), '"ca3fc00000"', 'compact', 1);
+    test_jsonlab('msgpack true', @savejson, mphex(true), '"c3"', 'compact', 1);
+    test_jsonlab('msgpack string', @savejson, mphex('hi'), '"a26869"', 'compact', 1);
+    test_jsonlab('msgpack empty string', @savejson, mphex(''), '"a0"', 'compact', 1);
+    test_jsonlab('msgpack nil', @savejson, mphex([]), '"c0"', 'compact', 1);
+    test_jsonlab('msgpack empty cell', @savejson, mphex({}), '"90"', 'compact', 1);
+    test_jsonlab('msgpack row vector', @savejson, mphex([1 2 3]), '"93010203"', 'compact', 1);
+    test_jsonlab('msgpack column vector', @savejson, mphex([1; 2]), '"9291019102"', 'compact', 1);
+    test_jsonlab('msgpack matrix rows', @savejson, mphex([1 2; 3 4]), '"92920102920304"', 'compact', 1);
+    test_jsonlab('msgpack one type per array', @savejson, mphex([1 200]), '"92cc01ccc8"', 'compact', 1);
+    test_jsonlab('msgpack logical array', @savejson, mphex([true false]), '"920100"', 'compact', 1);
+    test_jsonlab('msgpack uint8 row is bin', @savejson, mphex(uint8([1 2 250])), '"c4030102fa"', 'compact', 1);
+    test_jsonlab('msgpack struct', @savejson, mphex(struct('a', 1)), '"81a16101"', 'compact', 1);
+    test_jsonlab('msgpack cell', @savejson, mphex({1, 'a'}), '"9201a161"', 'compact', 1);
+    test_jsonlab('msgpack char matrix', @savejson, mphex(['ab'; 'cd']), '"92a26162a26364"', 'compact', 1);
+    test_jsonlab('msgpack root name', @savejson, sprintf('%02x', uint8(savemsgpack('x', 1))), '"81a17801"', 'compact', 1);
+    test_jsonlab('msgpack decoded field name', @savejson, mphex(struct(encodevarname('a b'), 1)), '"81a361206201"', 'compact', 1);
+    h = mphex(zeros(1, 70000), 'Compression', '');
+    test_jsonlab('msgpack long array header', @savejson, h(1:6), '"dd0001"', 'compact', 1);
+    h = mphex(repmat('x', 1, 300));
+    test_jsonlab('msgpack long string header', @savejson, h(1:6), '"da012c"', 'compact', 1);
+
+    %% PackedArray: 0xc1 [type] [D] [N1..ND, big-endian uint32] [values, row-major]
+    test_jsonlab('msgpack packed matrix', @savejson, mphex([1 2 3; 4 5 6], 'PackedArray', 1), ...
+                 '"c1cc020000000200000003010203040506"', 'compact', 1);
+    test_jsonlab('msgpack packed row', @savejson, mphex([1 2], 'PackedArray', 1), '"c1cc01000000020102"', 'compact', 1);
+    test_jsonlab('msgpack packed column', @savejson, mphex([1; 2], 'PackedArray', 1), '"c1cc0200000002000000010102"', 'compact', 1);
+    test_jsonlab('msgpack packed float32', @savejson, mphex(single([1.5 -2]), 'PackedArray', 1), ...
+                 '"c1ca01000000023fc00000c0000000"', 'compact', 1);
+
+    %% loadmsgpack: the values (as loadbj gives them)
+    test_jsonlab('msgpack read fixint', @savejson, same(loadmsgpack(h2b('05')), uint8(5)), '[true]', 'compact', 1);
+    test_jsonlab('msgpack read negative fixint', @savejson, same(loadmsgpack(h2b('fb')), int8(-5)), '[true]', 'compact', 1);
+    test_jsonlab('msgpack read int16', @savejson, same(loadmsgpack(h2b('d1fc18')), int16(-1000)), '[true]', 'compact', 1);
+    test_jsonlab('msgpack read uint64', @savejson, same(loadmsgpack(h2b('cf0000010000000000')), uint64(2^40)), '[true]', 'compact', 1);
+    test_jsonlab('msgpack read float32', @savejson, same(loadmsgpack(h2b('ca3fc00000')), single(1.5)), '[true]', 'compact', 1);
+    test_jsonlab('msgpack read nil', @savejson, same(loadmsgpack(h2b('c0')), []), '[true]', 'compact', 1);
+    test_jsonlab('msgpack read bin', @savejson, same(loadmsgpack(h2b('c4030102fa')), uint8([1 2 250])), '[true]', 'compact', 1);
+    test_jsonlab('msgpack read row', @savejson, same(loadmsgpack(h2b('93010203')), uint8([1 2 3])), '[true]', 'compact', 1);
+    test_jsonlab('msgpack read mixed classes', @savejson, same(loadmsgpack(h2b('9201cd03e8')), [1 1000]), '[true]', 'compact', 1);
+    test_jsonlab('msgpack read column', @savejson, same(loadmsgpack(h2b('9291019102')), uint8([1; 2])), '[true]', 'compact', 1);
+    test_jsonlab('msgpack read matrix', @savejson, same(loadmsgpack(h2b('9292cb3ff0000000000000cb400000000000000092cb4008000000000000cb4010000000000000')), ...
+                                                     [1 2; 3 4]), '[true]', 'compact', 1);
+    test_jsonlab('msgpack read 3-D nesting', @savejson, ...
+                 same(loadmsgpack(h2b('929292010292030492920506920708')), permute(cat(3, uint8([1 2; 3 4]), uint8([5 6; 7 8])), [3 1 2])), '[true]', 'compact', 1);
+    test_jsonlab('msgpack read mixed cell', @savejson, same(loadmsgpack(h2b('9201a161')), {uint8(1), 'a'}), '[true]', 'compact', 1);
+    test_jsonlab('msgpack read one-element list', @savejson, same(loadmsgpack(h2b('9105')), uint8(5)), '[true]', 'compact', 1);
+    test_jsonlab('msgpack read empty list', @savejson, same(loadmsgpack(h2b('90')), cell(0, 1)), '[true]', 'compact', 1);
+    test_jsonlab('msgpack read map', @savejson, same(loadmsgpack(h2b('82a16101a162a178')), struct('a', uint8(1), 'b', 'x')), '[true]', 'compact', 1);
+    test_jsonlab('msgpack read empty map', @savejson, same(loadmsgpack(h2b('80')), struct()), '[true]', 'compact', 1);
+    test_jsonlab('msgpack read key names', @savejson, fieldnames(loadmsgpack(h2b('83a3612062010102a003')))', ...
+                 '["a_0x20_b","x0x31_","x0x0_"]', 'compact', 1);
+    test_jsonlab('msgpack read repeated key', @savejson, same(loadmsgpack(h2b('82a16101a16102')), struct('a', uint8(2))), '[true]', 'compact', 1);
+    test_jsonlab('msgpack read UseMap', @savejson, isa(loadmsgpack(h2b('81a16101'), 'UseMap', 1), 'containers.Map'), '[true]', 'compact', 1);
+    test_jsonlab('msgpack read extension', @savejson, same(loadmsgpack(h2b('d40541')), struct('type', int8(5), 'data', uint8(65))), '[true]', 'compact', 1);
+    test_jsonlab('msgpack read several values', @savejson, same(loadmsgpack(h2b('01a161')), {uint8(1), 'a'}), '[true]', 'compact', 1);
+    test_jsonlab('msgpack read SimplifyCell 0', @savejson, same(loadmsgpack(h2b('920102'), 'SimplifyCell', 0), {uint8(1), uint8(2)}), '[true]', 'compact', 1);
+
+    %% the 0xc1 forms (msgpack PR 267 / issue 268)
+    test_jsonlab('msgpack read typed N-D array', @savejson, ...
+                 same(loadmsgpack(h2b('c1d102000000020000000200010002fed40004')), int16([1 2; -300 4])), '[true]', 'compact', 1);
+    test_jsonlab('msgpack read typed 1-D array', @savejson, same(loadmsgpack(h2b('c1cc01000000030102fa')), uint8([1 2 250])), '[true]', 'compact', 1);
+    test_jsonlab('msgpack read typed 3-D array', @savejson, ...
+                 same(loadmsgpack(h2b('c1cc03000000020000000100000003010203040506')), permute(reshape(uint8(1:6), [3 1 2]), [3 2 1])), '[true]', 'compact', 1);
+    test_jsonlab('msgpack read array of unknown length', @savejson, same(loadmsgpack(h2b('c1c301a161c1c2')), {uint8(1), 'a'}), '[true]', 'compact', 1);
+    test_jsonlab('msgpack read map of unknown length', @savejson, same(loadmsgpack(h2b('c101a16101a162c1c30102c1c2c100')), ...
+                                                                    struct('a', uint8(1), 'b', uint8([1 2]))), '[true]', 'compact', 1);
+    test_jsonlab('msgpack read list of typed rows', @savejson, ...
+                 same(loadmsgpack(h2b('92c1cc01000000020102c1cc01000000020304')), uint8([1 2; 3 4])), '[true]', 'compact', 1);
+    try
+        loadmsgpack(h2b('c19201'));
+        ok = false;
+    catch
+        ok = true;
+    end
+    test_jsonlab('msgpack record templates refused', @savejson, ok, '[true]', 'compact', 1);
+    try
+        loadmsgpack(h2b('a568'));
+        ok = false;
+    catch
+        ok = true;
+    end
+    test_jsonlab('msgpack truncated input refused', @savejson, ok, '[true]', 'compact', 1);
+
+    %% round trips: as loadbj(savebj(x)) reads them, in both layouts
+    rtvals = {magic(4), [1.5 NaN Inf], int32([-5 7]), single([1 2; 3 4]), rand(3, 4, 2), [1 + 2i, 3 - 4i], sparse([0 1; 2 0]), ...
+              true(2, 3), struct('n', {{1, 'two', [3 4]}}, 's', 'text', 'm', eye(3)), repmat('y', 1, 300), 1:70000, ...
+              struct('a', struct('b', struct('c', [1 2 3])))};
+    for k = 1:length(rtvals)
+        for packed = 0:1
+            x = rtvals{k};
+            ref = loadbj(savebj('', x));
+            got = loadmsgpack(savemsgpack('', x, 'PackedArray', packed));
+            if (packed && (isnumeric(ref) || islogical(ref)))
+                % (packed: an array keeps the type savebj chose, an N-D array its class)
+                ok = isequaln(double(got), double(ref)) && isequal(size(got), size(ref));
+            else
+                ok = same(got, ref);
+            end
+            test_jsonlab(sprintf('msgpack round trip %d (packed %d)', k, packed), @savejson, ok, '[true]', 'compact', 1);
+        end
+    end
+    fn = [tempname '.msgpack'];
+    savemsgpack('', struct('a', [1 2 3]), fn);
+    test_jsonlab('msgpack file round trip', @savejson, same(loadmsgpack(fn), struct('a', uint8([1 2 3]))), '[true]', 'compact', 1);
+    delete(fn);
+
+    clear mphex h2b same rtvals x ref got ok packed k fn h;
 end
