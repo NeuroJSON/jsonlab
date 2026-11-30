@@ -32,6 +32,9 @@ function msgpk = savemsgpack(rootname, obj, varargin)
 %                         tables, maps, ... as JData annotations)
 %           UnpackHex [1|0]: field names decoded with decodevarname (x0x20_ is a space)
 %           ForceRootName [0|1]: a struct or cell with no root name is written as {"root": ...}
+%           Backend ['auto'|'mex'|'m']: 'auto' uses the compiled jdai backend (jdai.savemsgpack)
+%                         when it is on the path, else this file's code; 'mex' requires jdai;
+%                         'm' never uses it
 % output:
 %      msgpk: the MessagePack bytes (a char row, as savebj gives its bytes)
 %
@@ -63,6 +66,24 @@ else
     opt = varargin2struct(varargin{:});
 end
 
+% the compiled backend (jdai) when it is on the path: the same bytes, much faster; options and values
+% it does not handle, and any error, fall back to the code below
+backend = lower(jsonopt('Backend', 'auto', opt));
+if (~strcmp(backend, 'm') && exist('jdai_mex', 'file') == 3)
+    try
+        if (nargout > 0 || isempty(jsonopt('FileName', '', opt)))
+            msgpk = jdai.savemsgpack(rootname, obj, opt);
+        else
+            jdai.savemsgpack(rootname, obj, opt);
+        end
+        return
+    catch err
+        if (strcmp(backend, 'mex'))
+            rethrow(err);
+        end
+    end
+end
+
 o.packed = jsonopt('PackedArray', 0, opt) == 1;
 o.keeptype = jsonopt('KeepType', 0, opt) == 1;
 o.nestarray = jsonopt('NestArray', 0, opt) == 1;
@@ -86,8 +107,12 @@ end
 % classes): on those values only, as they are met (it gives each value what it gives it within
 % the whole), or on the whole value first when an option changes ordinary arrays too
 o.preencode = jsonopt('PreEncode', 1, opt) == 1;
-o.jdopt = opt;
-o.jdopt.Compression = '';               % (arrays are compressed below, as savebj does)
+% (jdataencode compresses the data of what it encodes, complex and sparse arrays, as savebj does:
+% with the compression in effect, zlib by default)
+fn = fieldnames(opt);
+o.jdopt = rmfield(opt, fn(strcmpi(fn, 'Compression') | strcmpi(fn, 'CompressArraySize')));
+o.jdopt.Compression = o.zip;
+o.jdopt.CompressArraySize = o.zipsize;
 if (o.preencode && (jsonopt('UseArrayShape', 0, opt) || jsonopt('ArrayToStruct', 0, opt) || jsonopt('AnnotateArray', 0, opt) || ...
                     jsonopt('NestArray', 0, opt) || ~isempty(jsonopt('ArrayChunks', [], opt)) || jsonopt('FormatVersion', 4, opt) < 4))
     obj = jdataencode(obj, 'Base64', 0, 'UseArrayZipSize', 0, o.jdopt);
