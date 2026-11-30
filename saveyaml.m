@@ -49,7 +49,7 @@ end
 % the compiled backend (the jdai MEX file, from the jdai library) when it is on the path: the same values,
 % much faster; options and values it does not handle, and any error, fall back to the code below
 backend = lower(jsonopt('Backend', 'auto', opt));
-if (~strcmp(backend, 'm') && exist('jdai', 'file') == 3 && ischar(jsonopt('FileName', '', opt)))
+if (~strcmp(backend, 'm') && exist('jdai_mex', 'file') == 3 && ischar(jsonopt('FileName', '', opt)))
     try
         mexroot = rootname;
         if (isempty(mexroot) && jsonopt('ForceRootName', 0, opt) && ~isstruct(obj) && ~iscell(obj))
@@ -60,9 +60,9 @@ if (~strcmp(backend, 'm') && exist('jdai', 'file') == 3 && ischar(jsonopt('FileN
             mexopt.FloatFormat = '%.10g';   % saveyaml's default (savejson's is '%.16g')
         end
         if (nargout > 0 || isempty(jsonopt('FileName', '', opt)))
-            output = jdai('saveyaml', mexroot, obj, mexopt);
+            output = jdai.saveyaml(mexroot, obj, mexopt);
         else
-            jdai('saveyaml', mexroot, obj, mexopt);
+            jdai.saveyaml(mexroot, obj, mexopt);
         end
         return
     catch err

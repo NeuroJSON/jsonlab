@@ -34,10 +34,10 @@ webopt = jsonopt('WebOptions', {}, opt);
 % the compiled backend (the jdai MEX file, from the jdai library) when it is on the path: the same result,
 % much faster; options it does not handle, and any error, fall back to the code below
 backend = lower(jsonopt('Backend', 'auto', opt));
-if (~strcmp(backend, 'm') && exist('jdai', 'file') == 3 && ...
+if (~strcmp(backend, 'm') && exist('jdai_mex', 'file') == 3 && ...
     isempty(regexpi(fname, '^\s*(http|https|ftp|file)://', 'once')))
     try
-        [data, needdecode] = jdai('loadyaml', fname, opt);
+        [data, needdecode] = jdai.loadyaml(fname, opt);
         if (needdecode && jsonopt('JDataDecode', 1, opt) == 1)
             try
                 data = jdatadecode(data, 'Base64', 1, 'Recursive', 1, opt);

@@ -160,16 +160,16 @@ end
 % the compiled backend (the jdai MEX file, from the jdai library) when it is on the path: the same text,
 % much faster; options and values it does not handle, and any error, fall back to the code below
 backend = lower(jsonopt('Backend', 'auto', opt));
-if (~strcmp(backend, 'm') && exist('jdai', 'file') == 3 && ischar(jsonopt('FileName', '', opt)))
+if (~strcmp(backend, 'm') && exist('jdai_mex', 'file') == 3 && ischar(jsonopt('FileName', '', opt)))
     try
         mexroot = rootname;
         if (isempty(mexroot) && jsonopt('ForceRootName', 0, opt) && ~isstruct(obj) && ~iscell(obj))
             mexroot = varname;
         end
         if (nargout > 0 || isempty(jsonopt('FileName', '', opt)))
-            output = jdai('savejson', mexroot, obj, opt);
+            output = jdai.savejson(mexroot, obj, opt);
         else
-            jdai('savejson', mexroot, obj, opt);
+            jdai.savejson(mexroot, obj, opt);
         end
         return
     catch err

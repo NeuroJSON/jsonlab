@@ -109,13 +109,13 @@ opt = varargin2struct(varargin{:});
 % the compiled backend (the jdai MEX file, from the jdai library) when it is on the path: the same result,
 % much faster; options it does not handle, and any error, fall back to the code below
 backend = lower(jsonopt('Backend', 'auto', opt));
-if (~strcmp(backend, 'm') && exist('jdai', 'file') == 3 && ...
+if (~strcmp(backend, 'm') && exist('jdai_mex', 'file') == 3 && ...
     ~(ischar(fname) && all(fname < 128) && ~isempty(regexpi(fname, '^\s*(http|https|ftp|file)://', 'once'))))
     try
         if (nargout > 1)
-            [data, needdecode, mmap] = jdai('loadbj', fname, opt);   % with the JSON-Mmap table
+            [data, needdecode, mmap] = jdai.loadbj(fname, opt);   % with the JSON-Mmap table
         else
-            [data, needdecode] = jdai('loadbj', fname, opt);
+            [data, needdecode] = jdai.loadbj(fname, opt);
         end
         if (needdecode && jsonopt('JDataDecode', 1, opt) == 1)
             try
