@@ -43,6 +43,8 @@ function run_jsonlab_test(tests)
 %         'jdictcorner': test jdict corner cases and edge conditions
 %         'msgpack': test loadmsgpack/savemsgpack (values, layout, PackedArray, the
 %                   0xc1 typed N-D arrays and containers of unknown length)
+%         'labelac': test the labelac codec for label arrays (labelacencode/labelacdecode,
+%                   and Compression 'labelac' in savebj/savejson/savemsgpack/jdataencode)
 %
 % license:
 %     BSD or GPL version 3, see LICENSE_{BSD,GPLv3}.txt files for details
@@ -54,7 +56,7 @@ if (nargin == 0)
     tests = {'js', 'jso', 'bj', 'bjo', 'bjsoa', 'bjsoastr', 'bjsoaadv', ...
              'jmap', 'bmap', 'jpath', 'jdict', 'bugs', 'yaml', 'yamlopt', ...
              'xarray', 'schema', 'jdictadv', 'schemaadv', 'kind', 'jdictedge', ...
-             'jdata4', 'jdictcorner', 'jdreplace', 'specfix', 'msgpack'};
+             'jdata4', 'jdictcorner', 'jdreplace', 'specfix', 'msgpack', 'labelac'};
 end
 
 try
@@ -5722,4 +5724,32 @@ if (ismember('msgpack', tests))
     delete(fn);
 
     clear mphex h2b same rtvals x ref got ok packed k fn h;
+end
+
+if (ismember('labelac', tests))
+    fprintf(sprintf('%s\n', char(ones(1, 79) * 61)));
+    fprintf('Test labelac codec\n');
+    fprintf(sprintf('%s\n', char(ones(1, 79) * 61)));
+
+    % the stream jdai, zmat and pyjdata write for the same elements (here magic(6) > 18 in
+    % memory order: the rows of its transpose)
+    mask = uint8(magic(6) > 18)';
+    z = labelacencode(mask);
+    test_jsonlab('labelac known stream', @savejson, double(z), '[1,1,6,6,36,2,0,1,1,200,255,211,93,57,173,181,220]', 'compact', 1);
+    test_jsonlab('labelac decode', @savejson, isequal(labelacdecode(z), typecast(reshape(permute(mask, [2 1]), 1, []), 'uint8')), '[true]', 'compact', 1);
+    test_jsonlab('labelac one value', @savejson, double(labelacencode(zeros(3, 4, 'uint8'))), '[1,1,4,3,12,1,0]', 'compact', 1);
+
+    [x, y, zz] = ndgrid(1:40, 1:32, 1:24);
+    seg = uint8((x - 20) .^ 2 + (y - 16) .^ 2 + (zz - 12) .^ 2 < 100) + uint8(x > 30) * 2;
+    data = struct('seg', seg, 'mask', seg > 0, 'big', int32(seg) * 100000 - 7, 'small', uint8([1 2 2 3]));
+    same = @(a) isequal(a.seg, data.seg) && isequal(a.mask, data.mask) && isequal(a.big, data.big) && isequal(a.small, data.small);
+    opt = {'Compression', 'labelac', 'CompressArraySize', 0};
+    test_jsonlab('labelac savebj/loadbj', @savejson, same(loadbj(savebj('', data, opt{:}))), '[true]', 'compact', 1);
+    test_jsonlab('labelac savejson/loadjson', @savejson, same(loadjson(savejson('', data, opt{:}))), '[true]', 'compact', 1);
+    test_jsonlab('labelac savemsgpack/loadmsgpack', @savejson, same(loadmsgpack(uint8(savemsgpack('', data, opt{:})))), '[true]', 'compact', 1);
+    % (tiles of the 3-D field: ArrayChunks of more dimensions than an array is not handled)
+    enc = jdataencode(struct('seg', seg), opt{:}, 'ArrayChunks', [16 16 16], 'Base64', 0, 'FormatVersion', 4);
+    dec = jdatadecode(enc);
+    test_jsonlab('labelac jdataencode tiles', @savejson, iscell(enc.seg.(encodevarname('_ArrayZipData_'))) && isequal(dec.seg, seg), '[true]', 'compact', 1);
+    clear mask z x y zz seg data same opt enc dec;
 end

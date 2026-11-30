@@ -288,7 +288,7 @@ if (isfield(data, N_ArrayType) && (isfield(data, N_ArrayData) || (isfield(data, 
             if (isfield(data, N_ArrayZipType))
                 zipmethod = data(j).(N_ArrayZipType);
             end
-            if (ismember(zipmethod, {'zlib', 'gzip', 'lzma', 'lzip', 'lz4', 'lz4hc', 'zstd', 'base64'}) || ~isempty(regexp(zipmethod, '^blosc2', 'once')))
+            if (ismember(zipmethod, {'zlib', 'gzip', 'lzma', 'lzip', 'lz4', 'lz4hc', 'zstd', 'base64', 'labelac'}) || ~isempty(regexp(zipmethod, '^blosc2', 'once')))
                 decodeparam = {};
                 if (~isempty(regexp(zipmethod, '^blosc2', 'once')))
                     decompfun = @blosc2decode;

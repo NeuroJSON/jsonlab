@@ -423,7 +423,12 @@ if (islogical(x))
 else
     data = permute(x, ndims(x):-1:1);
 end
-z = o.zipfun(typecast(data(:)', 'uint8'));
+if (strcmp(o.zipname, 'labelac'))
+    % labels: the element size and the two fastest dimensions (data is row-major now)
+    z = labelacencode(typecast(data(:)', 'uint8'), numel(typecast(cast(0, class(data)), 'uint8')), size(data, 1), size(data, 2));
+else
+    z = o.zipfun(typecast(data(:)', 'uint8'));
+end
 z = uint8(z(:)');
 o.zip = '';                             % (its small arrays are not compressed again)
 b = [uint8(133), mp_str('_ArrayType_', o), mp_str(class(x), o), ...

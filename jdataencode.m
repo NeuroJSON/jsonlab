@@ -501,6 +501,7 @@ if (~isempty(zipmethod) && numel(item) > minsize)
     else
         compfun = str2func([zipmethod 'encode']);
     end
+    islabelac = strcmpi(zipmethod, 'labelac');   % (labels: the shape goes with the bytes)
     newitem.(opt.N_ArrayZipType) = lower(zipmethod);
     chunkspec = opt.arraychunks;
     if (ischar(chunkspec) || isa(chunkspec, 'string'))
@@ -569,7 +570,8 @@ if (~isempty(zipmethod) && numel(item) > minsize)
                         chunk_flat = [real(chunk(:))', imag(chunk(:))'];
                         zipchunks{ci} = compfun(typecast(chunk_flat, 'uint8'), encodeparam{:});
                     else
-                        zipchunks{ci} = compfun(typecast(chunk(:)', 'uint8'), encodeparam{:});
+                        laargs = labelacargs_(islabelac, chunk, size(chunk, 1), size(chunk, 2));
+                        zipchunks{ci} = compfun(typecast(chunk(:)', 'uint8'), encodeparam{:}, laargs{:});
                     end
                     if (opt.base64)
                         zipchunks{ci} = char(base64encode(zipchunks{ci}));
@@ -619,7 +621,13 @@ if (~isempty(zipmethod) && numel(item) > minsize)
         if (~isfield(newitem, opt.N_ArrayZipSize))
             newitem.(opt.N_ArrayZipSize) = size(newitem.(opt.N_ArrayData));
         end
-        newitem.(opt.N_ArrayZipData) = compfun(typecast(rowmajor(newitem.(opt.N_ArrayData)), 'uint8'), encodeparam{:});
+        % (labelac: a dense real array's two last _ArraySize_ dimensions, else one row)
+        lasz = double(newitem.(opt.N_ArraySize));
+        if (~isreal(item) || isfield(newitem, opt.N_ArrayIsSparse) || isfield(newitem, opt.N_ArrayShape) || isfield(newitem, opt.N_ArrayIsComplex) || numel(lasz) < 2)
+            lasz = [1, numel(newitem.(opt.N_ArrayData))];
+        end
+        laargs = labelacargs_(islabelac, newitem.(opt.N_ArrayData), lasz(end), lasz(end - 1));
+        newitem.(opt.N_ArrayZipData) = compfun(typecast(rowmajor(newitem.(opt.N_ArrayData)), 'uint8'), encodeparam{:}, laargs{:});
         newitem = rmfield(newitem, opt.N_ArrayData);
         if (opt.base64)
             newitem.(opt.N_ArrayZipData) = char(base64encode(newitem.(opt.N_ArrayZipData)));
@@ -760,6 +768,15 @@ cs(cs == 0) = min(e, dims(cs == 0));
 
 %% -------------------------------------------------------------------------
 
+function args = labelacargs_(islabelac, d, nx, ny)
+% labelacencode's arguments after the bytes: the element size and the two fastest dimensions
+if (~islabelac)
+    args = {};
+    return
+end
+args = {numel(typecast(cast(0, class(d)), 'uint8')), nx, ny};
+
+%% -------------------------------------------------------------------------
 function v = rowmajor(d)
 % the pre-processed array d as the 1-D row-major buffer that _ArrayZipSize_ (its size)
 % describes: a 2-D _ArrayData_ (sparse [i;j;v] or complex [re;im], as UseArrayZipSize=0 leaves

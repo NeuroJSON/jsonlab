@@ -78,8 +78,9 @@ function output = savejson(rootname, obj, varargin)
 %                         path and handles the options, else this file's
 %                         code; 'mex' requires jdai; 'm' never uses it
 %           Compact [0|1]: 1- out compact JSON format (remove all newlines and tabs)
-%           Compression  'zlib', 'gzip', 'lzma', 'lzip', 'lz4' or 'lz4hc': specify array
-%                         compression method; currently only supports 6 methods. The
+%           Compression  'zlib', 'gzip', 'lzma', 'lzip', 'lz4', 'lz4hc', 'zstd' or 'labelac'
+%                         (label arrays: segmentations, masks; experimental): specify array
+%                         compression method. The
 %                         data compression only applicable to numerical arrays
 %                         in 3D or higher dimensions, or when ArrayToStruct
 %                         is 1 for 1D or 2D arrays. If one wants to
@@ -231,7 +232,7 @@ end
 
 dozip = opt.compression;
 if (~isempty(dozip))
-    if (~ismember(dozip, {'zlib', 'gzip', 'lzma', 'lzip', 'lz4', 'lz4hc', 'zstd'}) && isempty(regexp(dozip, '^blosc2', 'once')))
+    if (~ismember(dozip, {'zlib', 'gzip', 'lzma', 'lzip', 'lz4', 'lz4hc', 'zstd', 'labelac'}) && isempty(regexp(dozip, '^blosc2', 'once')))
         error('compression method "%s" is not supported', dozip);
     end
 end
@@ -821,6 +822,10 @@ else
             encodeparam = {dozip, 'nthread', jsonopt('nthread', 1, opt), 'shuffle', jsonopt('shuffle', 1, opt), 'typesize', jsonopt('typesize', length(typecast(fulldata(1), 'uint8')), opt)};
         else
             compfun = str2func([dozip 'encode']);
+        end
+        if (strcmp(dozip, 'labelac'))
+            % labels: the element size and the two fastest dimensions (item is row-major now)
+            encodeparam = {length(typecast(fulldata(1), 'uint8')), size(item, 1) * isreal(item) + numel(item) * ~isreal(item), size(item, 2) * isreal(item) + ~isreal(item)};
         end
         txt = [txt, padding0, '"_ArrayZipData_":"', char(base64encode(compfun(typecast(fulldata(:), 'uint8'), encodeparam{:}))), '"', nl];
     else
