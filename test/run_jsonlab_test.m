@@ -1825,6 +1825,29 @@ if (ismember('yaml', tests))
 
     rt_arr = struct('data', [1, 2, 3], 'name', 'test');
     test_jsonlab('roundtrip struct with array', @saveyaml, loadyaml(saveyaml('', rt_arr)), sprintf('data: [1, 2, 3]\nname: test'));
+    rt_cpx = loadyaml(saveyaml('', struct('z', 1 + 2i)));
+    test_jsonlab('roundtrip complex scalar', @savejson, rt_cpx.z == 1 + 2i, '[true]');
+
+    %% Block scalars, multi-line strings - loadyaml
+    test_jsonlab('load literal block', @savejson, loadyaml(sprintf('a: |\n  l1\n  l2\nb: 1')), '{"a":"l1\nl2\n","b":1}', 'compact', 1);
+    test_jsonlab('load folded block', @savejson, loadyaml(sprintf('a: >\n  w1\n  w2\n\n  w3\nb: 1')), '{"a":"w1 w2\nw3\n","b":1}', 'compact', 1);
+    test_jsonlab('load block chomping', @savejson, loadyaml(sprintf('a: |-\n  t\nb: |+\n  t\n\nc: 1')), '{"a":"t","b":"t\n\n","c":1}', 'compact', 1);
+    test_jsonlab('load multi-line plain', @savejson, loadyaml(sprintf('a: one\n  two\n\n  three\nb: 1')), '{"a":"one two\nthree","b":1}', 'compact', 1);
+    test_jsonlab('load multi-line quoted', @savejson, loadyaml(sprintf('a: "one  \n   two"\nb: ''x\n\n  y''')), '{"a":"one two","b":"x\ny"}', 'compact', 1);
+    test_jsonlab('load multi-line flow', @savejson, loadyaml(sprintf('a: [1, 2,\n  3]\nb: {x: 1,\n  y: 2}')), '{"a":[1,2,3],"b":{"x":1,"y":2}}', 'compact', 1);
+    test_jsonlab('load apostrophe in flow', @savejson, loadyaml('a: [O''Connell, b]'), '{"a":["O''Connell","b"]}', 'compact', 1);
+    test_jsonlab('load list at key indentation', @savejson, loadyaml(sprintf('k:\n- a\n- b')), '{"k":["a","b"]}', 'compact', 1);
+
+    %% Anchors, aliases, merge keys, tags - loadyaml
+    test_jsonlab('load anchor alias', @savejson, loadyaml(sprintf('x: &a {p: 1}\ny: *a')), '{"x":{"p":1},"y":{"p":1}}', 'compact', 1);
+    test_jsonlab('load merge key', @savejson, loadyaml(sprintf('x: &a\n  p: 1\n  q: 1\ny:\n  <<: *a\n  q: 2\n  r: 3')), ...
+                 '{"x":{"p":1,"q":1},"y":{"p":1,"q":2,"r":3}}', 'compact', 1);
+    test_jsonlab('load tags', @savejson, loadyaml(sprintf('a: !!str 123\nb: !!float 1')), '{"a":"123","b":1}', 'compact', 1);
+    test_jsonlab('load quoted key', @savejson, loadyaml('"a b": 1'), '{"a b":1}', 'compact', 1);
+    test_jsonlab('load single quote escape', @savejson, loadyaml('a: ''it''''s'''), '{"a":"it''s"}', 'compact', 1);
+    test_jsonlab('load octal', @savejson, loadyaml('a: 0o17'), '{"a":15}', 'compact', 1);
+    test_jsonlab('load root scalar', @savejson, loadyaml('just text'), '"just text"', 'compact', 1);
+    test_jsonlab('load not a number', @savejson, loadyaml(sprintf('a: [2.3.1]\nb: 0400E5500')), '{"a":["2.3.1"],"b":"0400E5500"}', 'compact', 1);
 end
 
 %%

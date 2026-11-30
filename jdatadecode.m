@@ -685,6 +685,11 @@ if (isfield(data, N_ArrayType) && (isfield(data, N_ArrayData) || (isfield(data, 
                 data(j).(N_ArraySize) = jdatadecode(data(j).(N_ArraySize), opt);
             end
             if (iscpx)
+                % one complex element: [real; imag], also when a reader simplified its two
+                % one-element rows to a row (loadyaml, as saveyaml writes 1+2i)
+                if (size(ndata, 1) == 1 && numel(ndata) == 2)
+                    ndata = ndata.';
+                end
                 ndata = complex(ndata(1, :), ndata(2, :));
             end
             % a one-element _ArraySize_ (a 1-D array, as jdai and numpy write it) is a row, as a
