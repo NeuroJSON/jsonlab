@@ -18,6 +18,10 @@ function output = saveyaml(rootname, obj, varargin)
 %      obj: a MATLAB object (array, cell, cell array, struct, struct array).
 %      filename: a string for the file name to save the output YAML data.
 %      opt: a struct for additional options, ignore to use default values.
+%           Backend ['auto'|'mex'|'m']: 'auto' uses the compiled jdai MEX
+%                         backend (from the jdai library) when it is on the
+%                         path, and falls back to the .m code for options it
+%                         does not handle; 'mex' requires jdai; 'm' never uses it
 %
 % output:
 %      yaml: a string in YAML format
@@ -40,6 +44,32 @@ if (length(varargin) == 1 && (ischar(varargin{1}) || isa(varargin{1}, 'string'))
     opt = struct('filename', varargin{1});
 else
     opt = varargin2struct(varargin{:});
+end
+
+% the compiled backend (the jdai MEX file, from the jdai library) when it is on the path: the same values,
+% much faster; options and values it does not handle, and any error, fall back to the code below
+backend = lower(jsonopt('Backend', 'auto', opt));
+if (~strcmp(backend, 'm') && exist('jdai', 'file') == 3 && ischar(jsonopt('FileName', '', opt)))
+    try
+        mexroot = rootname;
+        if (isempty(mexroot) && jsonopt('ForceRootName', 0, opt) && ~isstruct(obj) && ~iscell(obj))
+            mexroot = varname;
+        end
+        mexopt = opt;
+        if (isempty(jsonopt('FloatFormat', '', opt)))
+            mexopt.FloatFormat = '%.10g';   % saveyaml's default (savejson's is '%.16g')
+        end
+        if (nargout > 0 || isempty(jsonopt('FileName', '', opt)))
+            output = jdai('saveyaml', mexroot, obj, mexopt);
+        else
+            jdai('saveyaml', mexroot, obj, mexopt);
+        end
+        return
+    catch err
+        if (strcmp(backend, 'mex'))
+            rethrow(err);
+        end
+    end
 end
 
 opt.isoctave = isoctavemesh;
@@ -399,6 +429,10 @@ c1 = str(1);
 if c1 == '[' || c1 == '{' || c1 == '>' || c1 == '|' || c1 == '!' || ...
    c1 == '&' || c1 == '*' || c1 == '''' || c1 == '"'
     need_quotes = true;
+elseif (c1 == '-' || c1 == '?') && length(str) == 1
+    need_quotes = true;   % a lone - or ? is a YAML indicator (a list entry, a complex key)
+elseif c1 == '@' || c1 == '`' || c1 == '%'
+    need_quotes = true;   % reserved indicators: no plain scalar starts with them
 elseif any(str == ' ' | str == ':' | str == '#' | str == '[' | str == ']' | ...
            str == '{' | str == '}' | str == ',' | str == '"' | str == '''')
     need_quotes = true;
@@ -518,6 +552,10 @@ else
         c1 = item(1);
         if c1 == '[' || c1 == '{' || c1 == '>' || c1 == '|' || c1 == '!' || c1 == '&' || c1 == '*'
             need_quotes = true;
+        elseif (c1 == '-' || c1 == '?') && length(item) == 1
+            need_quotes = true;   % a lone - or ? is a YAML indicator (a list entry, a complex key)
+        elseif c1 == '`'
+            need_quotes = true;   % a reserved indicator (@ and % are quoted below)
         elseif any(item == ' ')
             need_quotes = true;
         elseif any(item == ':' | item == '#' | item == '[' | item == ']' | ...

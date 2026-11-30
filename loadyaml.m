@@ -12,7 +12,11 @@ function [data, mmap] = loadyaml(fname, varargin)
 % input:
 %      fname: input file name; if fname contains valid YAML syntax,
 %             fname will be interpreted as a YAML string
-%      opt: same options as loadjson (see loadjson help for details)
+%      opt: same options as loadjson (see loadjson help for details), and
+%           Backend ['auto'|'mex'|'m']: 'auto' uses the compiled jdai MEX
+%                         backend (from the jdai library) when it is on the
+%                         path, and falls back to the .m code for options it
+%                         does not handle; 'mex' requires jdai; 'm' never uses it
 %
 % output:
 %      dat: a cell array or struct converted from YAML
@@ -26,6 +30,31 @@ function [data, mmap] = loadyaml(fname, varargin)
 
 opt = varargin2struct(varargin{:});
 webopt = jsonopt('WebOptions', {}, opt);
+
+% the compiled backend (the jdai MEX file, from the jdai library) when it is on the path: the same result,
+% much faster; options it does not handle, and any error, fall back to the code below
+backend = lower(jsonopt('Backend', 'auto', opt));
+if (~strcmp(backend, 'm') && exist('jdai', 'file') == 3 && ...
+    isempty(regexpi(fname, '^\s*(http|https|ftp|file)://', 'once')))
+    try
+        [data, needdecode] = jdai('loadyaml', fname, opt);
+        if (needdecode && jsonopt('JDataDecode', 1, opt) == 1)
+            try
+                data = jdatadecode(data, 'Base64', 1, 'Recursive', 1, opt);
+            catch
+            end
+        end
+        if (nargout > 1)
+            mmap = {};
+        end
+        return
+    catch err
+        clear data;                     % the code below starts afresh
+        if (strcmp(backend, 'mex'))
+            rethrow(err);
+        end
+    end
+end
 
 if (~isempty(regexp(fname, '^\s*(http|https|ftp|file)://', 'once')))
     yamlstr = urlread(fname, webopt{:});
@@ -566,7 +595,8 @@ if (len == 5 && (strcmpi(str, '+.inf') || strcmpi(str, '-.inf')))
 end
 
 num = str2double(str);
-if (~isnan(num))
+% a YAML number only: str2double also reads 13i (complex), inf and 1,000 (MATLAB)
+if (~isnan(num) && isreal(num) && all(ismember(str, '0123456789+-.eE')))
     val = num;
     return
 end
@@ -575,12 +605,10 @@ if (strcmpi(str, 'nan'))
     return
 end
 
-if (len > 2 && str(1) == '0' && (str(2) == 'x' || str(2) == 'X'))
-    try
-        val = hex2dec(str(3:end));
-        return
-    catch
-    end
+% 0x followed by hex digits only (Octave's hex2dec gives NaN for others, MATLAB's an error)
+if (len > 2 && str(1) == '0' && (str(2) == 'x' || str(2) == 'X') && all(isstrprop(str(3:end), 'xdigit')))
+    val = hex2dec(str(3:end));
+    return
 end
 
 val = str;
@@ -811,7 +839,8 @@ if (c1 == '{' && cend == '}')
 end
 
 num = str2double(str);
-if (~isnan(num))
+% a YAML number only: str2double also reads 13i (complex), inf and 1,000 (MATLAB)
+if (~isnan(num) && isreal(num) && all(ismember(str, '0123456789+-.eE')))
     val = num;
     return
 end
@@ -863,25 +892,67 @@ if (isempty(str) || ~any(str == '\'))
     return
 end
 
-% Handle \xHH and \uHHHH first before we mess with backslashes
-% Use strfind and manual replacement (works in Octave 5.2)
-str = yaml_unescape_hex(str, 'x', 2);  % \xHH - 2 hex digits
-str = yaml_unescape_hex(str, 'u', 4);  % \uHHHH - 4 hex digits
-
-% Now handle standard escapes using strrep
-str = strrep(str, '\\', char(1));  % Temporarily replace \\
-str = strrep(str, '\"', '"');
-str = strrep(str, '\/', '/');
-str = strrep(str, '\a', char(7));
-str = strrep(str, '\b', char(8));
-str = strrep(str, '\t', char(9));
-str = strrep(str, '\n', char(10));
-str = strrep(str, '\v', char(11));
-str = strrep(str, '\f', char(12));
-str = strrep(str, '\r', char(13));
-str = strrep(str, '\e', char(27));
-str = strrep(str, '\0', char(0));
-str = strrep(str, char(1), '\');  % Restore single backslash
+% one pass from the left: each backslash starts one escape, so "\\x2d" is a backslash followed
+% by "x2d" (replacing \xHH before \\ read it as "\-")
+n = length(str);
+pieces = cell(1, 2 * sum(str == '\') + 1);
+np = 0;
+last = 1;
+i = 1;
+while (i < n)
+    if (str(i) ~= '\')
+        i = i + 1;
+        continue
+    end
+    np = np + 1;
+    pieces{np} = str(last:i - 1);
+    c = str(i + 1);
+    step = 2;
+    switch c
+        case '\'
+            r = '\';
+        case '"'
+            r = '"';
+        case '/'
+            r = '/';
+        case 'a'
+            r = char(7);
+        case 'b'
+            r = char(8);
+        case 't'
+            r = char(9);
+        case 'n'
+            r = char(10);
+        case 'v'
+            r = char(11);
+        case 'f'
+            r = char(12);
+        case 'r'
+            r = char(13);
+        case 'e'
+            r = char(27);
+        case '0'
+            r = char(0);
+        case {'x', 'u'}
+            nd = 2 + 2 * (c == 'u');
+            h = str(i + 2:min(n, i + 1 + nd));
+            if (length(h) == nd && all(isstrprop(h, 'xdigit')))
+                r = char(hex2dec(h));
+                step = 2 + nd;
+            else
+                r = ['\' c];
+            end
+        otherwise
+            r = ['\' c];          % unknown escapes are kept as they are
+    end
+    np = np + 1;
+    pieces{np} = r;
+    i = i + step;
+    last = i;
+end
+np = np + 1;
+pieces{np} = str(last:end);
+str = [pieces{1:np}];
 
 %% =========================================================================
 function str = yaml_unescape_hex(str, prefix, numdigits)
