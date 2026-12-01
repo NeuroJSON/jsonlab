@@ -249,6 +249,9 @@ objid = jsonopt('ObjectID', 0, opt);
 opt.mmaponly = jsonopt('MmapOnly', 0, opt);
 fastok = false;
 jddone = false;
+% JData annotations are members named _Name_ (or x0x5F_Name_, x_Name_): without one in the text
+% there is nothing to decode (searched once: a regexp over a long text is not free)
+hasjdkey = ~isempty(regexp(jsonstring, '"(?:x0x5F|x)?_[A-Za-z]\w*_"\s*:', 'once'));
 if (nargout <= 1 && jsonopt('MmapOnly', 0, opt) == 0 && jsonopt('FastArrayParser', 1, opt) == 1 && ...
     jsonopt('ParseStringArray', 0, opt) == 0 && jsonopt('FormatVersion', 3, opt) > 1.9 && ...
     jsonopt('ShowProgress', 0, opt) == 0)
@@ -263,8 +266,7 @@ if (nargout <= 1 && jsonopt('MmapOnly', 0, opt) == 0 && jsonopt('FastArrayParser
     fopt.jsonpath_ = '$';
     % JData annotations decoded while the values are built, each subtree that holds one on its own
     % (the rest is not walked); not with _DataReplace_ records, which are put back first
-    fopt.jdanchor_ = jsonopt('JDataDecode', 1, opt) == 1 && max(objid) == 0 && ...
-        ~isempty(regexp(jsonstring, '"(?:x0x5F|x)?_[A-Za-z]\w*_"\s*:', 'once')) && ...
+    fopt.jdanchor_ = jsonopt('JDataDecode', 1, opt) == 1 && max(objid) == 0 && hasjdkey && ...
         isempty(strfind(jsonstring, '"_DataReplace_"'));
     [data, fastok, jddone] = fastparse_(jsonstring, fopt);
     opt.simplifycell = fopt.simplifycell;            % (for jdreplace below)
@@ -403,9 +405,8 @@ if (iscell(data) && jsoncount > 1 && jsonopt('DataReplace', 1, opt) == 1)
     % values moved by in-place updates (JData _DataReplace_ stubs) put back, their records dropped
     data = jdreplace(data, opt);
 end
-% JData annotations are members named _Name_ (or x0x5F_Name_, x_Name_): without one in the text
-% there is nothing to decode, and the walk over every value is skipped
-if (~(fastok && jddone) && jsonopt('JDataDecode', 1, opt) == 1 && ~isempty(regexp(jsonstring, '"(?:x0x5F|x)?_[A-Za-z]\w*_"\s*:', 'once')))
+% (without a JData member in the text, the walk over every value is skipped)
+if (~(fastok && jddone) && jsonopt('JDataDecode', 1, opt) == 1 && hasjdkey)
     try
         data = jdatadecode(data, 'Base64', 1, 'Recursive', 1, opt);
     catch ME
@@ -458,6 +459,7 @@ end
 cc = inputstr(pos);
 endpos = [];
 strdone = false;
+ragged = false;
 
 if cc ~= ']'
     try
@@ -495,7 +497,7 @@ if cc ~= ']'
 
                     % for N-D packed array in a nested array construct
                     if maxlevel >= 2 && ~isempty(regexp(arraystr(2:end), '^\s*\[', 'once'))
-                        [dims, isndarray] = nestbracket2dim(arraystr);
+                        [dims, isndarray, ~, ~, ragged] = nestbracket2dim(arraystr);
                         rowstart = find(arraystr(2:end) == '[', 1) + 1;
                         if rowstart && isndarray
                             [obj, nextidx] = parsendarray(arraystr, dims);
@@ -520,7 +522,7 @@ if cc ~= ']'
                 end
             end
         end
-        if ~strdone && ~isempty(endpos) && isempty(regexp(arraystr, '[:\(]', 'once'))
+        if ~strdone && ~ragged && ~isempty(endpos) && isempty(regexp(arraystr, '[:\(]', 'once'))
             arraystr = strrep(strrep(arraystr, '[', '{'), ']', '}');
             if opt.parsestringarray == 0
                 arraystr = strrep(arraystr, '"', '''');
@@ -1107,6 +1109,18 @@ jddone = false;
 opt.utf8bytes_ = exist('OCTAVE_VERSION', 'builtin') ~= 0;   % Octave's char holds UTF-8 bytes
 s = reshape(s, 1, []);
 n = numel(s);
+if (n > 2^20)
+    % a text that is mostly a few long strings (base64 payloads): the element-by-element parser
+    % reads those with regexp, faster than the per-character passes here
+    qp = find(s == '"');
+    keep = true(size(qp));
+    keep(qp > 1) = s(qp(qp > 1) - 1) ~= '\';     % (not an escaped quote)
+    qp = qp(keep);
+    g = qp(2:2:end) - qp(1:2:end - 1);
+    if (sum(g(g > 2^16)) > n / 2)
+        return
+    end
+end
 
 % strings: the quotes not escaped by an odd run of backslashes
 isq = (s == '"');
@@ -1403,6 +1417,18 @@ kind(ai(f3)) = 3;
 kind(ai(del)) = 4;
 kind(ai(evl)) = 5;
 kind(ai(kind(ai) == 0)) = 7;
+% a nested list of numbers and literals that nestbracket2dim takes for an N-D array (or a ragged
+% block that the earlier rules took for one): what the element-by-element parser gives it
+c5 = ai(kind(ai) == 5);
+if (~isempty(c5))
+    c5 = c5(sub(pre(iss), c5) == 0 & tt(c5 + 1) == 3);
+    for c = c5
+        [~, isnd, ~, ~, rag] = nestbracket2dim(s(tp(c):tp(closeof(c))));
+        if (isnd || rag)
+            kind(c) = 4;
+        end
+    end
+end
 % the arrays inside a nested cell are raw cells: top-down
 for L = 2:max([lev, 0])
     A = ai(lev == L);
@@ -1501,7 +1527,9 @@ end
 c = find(k2 & ~skip);
 if (~isempty(c))
     lv = vt(iss(vt) & k2(parent(vt)) & ~skip(vt));
-    V(c) = mat2cell(strs(si(lv)), 1, nchild(c));
+    sv = strs(si(lv));
+    sv(lens(si(lv)) == 0) = {''};           % an empty item is 0x0, as the eval-based path gave
+    V(c) = mat2cell(sv, 1, nchild(c));
 end
 inbatch = false(1, ntok);
 inbatch(vt) = k1(parent(vt)) | k2(parent(vt));
@@ -1575,7 +1603,7 @@ for c = fliplr(todo)
         case 6
             V{c} = evalcell_(V(ch));
         case 5
-            V{c} = simplifycell_(evalcell_(V(ch)), opt);
+            V{c} = simplifycell_(evalcell_(unwrapcells_(V(ch))), opt);
         otherwise
             if (isempty(ch))
                 V{c} = cell(0, 1);
@@ -1709,6 +1737,18 @@ e = cellfun('isempty', kids);
 if (any(e))
     e(e) = cellfun('isclass', kids(e), 'char');
     kids(e) = {''};
+end
+
+%% -------------------------------------------------------------------------
+
+function kids = unwrapcells_(kids)
+% the items of an eval'd nested list as the eval-based path left them: unescapejsonstring, which
+% it ran on each item, joins an item that is a cell of cells ({{1}} as {1}, {{{2,3}}} as {{2,3}})
+for k = find(cellfun('isclass', kids, 'cell'))
+    try
+        kids{k} = cell2mat(cellfun(@(x) cell2mat(x), kids{k}(:), 'un', 0));
+    catch
+    end
 end
 
 %% -------------------------------------------------------------------------

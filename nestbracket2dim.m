@@ -1,6 +1,6 @@
-function [dims, isndarray, maxlevel, count] = nestbracket2dim(str, brackets, testndarray)
+function [dims, isndarray, maxlevel, count, ragged] = nestbracket2dim(str, brackets, testndarray)
 %
-% [dims, isndarray, maxlevel, count] = nestbracket2dim(str,brackets)
+% [dims, isndarray, maxlevel, count, ragged] = nestbracket2dim(str,brackets)
 %
 % Extracting the dimension vector of a JSON string formatted array
 % by analyzing the pairs of opening/closing bracket tokenss; this function
@@ -33,6 +33,9 @@ function [dims, isndarray, maxlevel, count] = nestbracket2dim(str, brackets, tes
 %            to right of the string, an opening token increases the level by 1
 %            and a closing token decreases the level by 1; a zero indicates
 %            the positions of a matching bracket of the same level.
+%      ragged: 1 if the earlier rules took the list for an N-D array and these do
+%            not (a ragged block repeated, [[[1,2,3],[4]],[[1,2,3],[4]]]); loadjson
+%            then reads it element by element, as it did when such a list failed
 %
 % example:
 %      str='[[ [1,2,3], [4,2,1]], [ [10,1,0], [2,5,10]] ]'; % an N-D array
@@ -49,9 +52,15 @@ function [dims, isndarray, maxlevel, count] = nestbracket2dim(str, brackets, tes
 if (nargin < 2)
     brackets = '[]';
 end
-str = str(str == brackets(1) | str == brackets(2) | str == ',');
+isbc = (str == brackets(1) | str == brackets(2) | str == ',');
+% a list of only brackets ([[]], [[[]],[[]]]) keeps the original rules: its count is that of [[7]]
+hasval = any(~isbc & ~isspace(str));
+str = str(isbc);
 count = cumsum(str == brackets(1)) - cumsum(str == brackets(2));
-isndarray = testuniform(count, max(count));
+isndarray = testuniform(count, max(count), hasval);
+if (nargout > 4)
+    ragged = ~isndarray && testuniform(count, max(count), false);
+end
 if (nargin > 2 && testndarray)
     dims = isndarray;
     return
@@ -62,16 +71,16 @@ dims(1:end - 1) = dims(1:end - 1) * 0.5;
 dims(2:end) = dims(2:end) ./ dims(1:end - 1);
 dims = fliplr(dims);
 
-function isndarray = testuniform(count, maxval)
+function isndarray = testuniform(count, maxval, hasval)
 isndarray = false;
-if (length(count) > 1 && max(count(1:end - 1)) == count(1))
+if (hasval && length(count) > 1 && max(count(1:end - 1)) == count(1))
     isndarray = true;           % a flat list such as [1,2,3]: uniform, however many commas
     return
 end
 if (length(count) > 2)
     idx = find(count(2:end) == count(1), 1);
     if (idx == length(count) - 2 && count(1) < maxval)
-        isndarray = testuniform(count(2:end - 1), maxval);
+        isndarray = testuniform(count(2:end - 1), maxval, hasval);
         return
     end
     if (~isempty(idx) && mod(length(count) - 1, idx + 1) == 0)
@@ -79,7 +88,7 @@ if (length(count) > 2)
         if (all(diff(count2d') == 0))
             % every element has the same bracket pattern; the first must also be uniform, or
             % a repeated ragged block such as [[[1,2,3],[4]],[[1,2,3],[4]]] passes
-            isndarray = (count(2) == count(1)) || idx < 3 || testuniform(count(2:idx + 1) - 1, maxval - 1);
+            isndarray = ~hasval || (count(2) == count(1)) || idx < 3 || testuniform(count(2:idx + 1) - 1, maxval - 1, hasval);
         end
     end
 end

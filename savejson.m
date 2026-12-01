@@ -189,6 +189,7 @@ opt.singletcell = jsonopt('SingletCell', 1, opt);
 opt.singletarray = jsonopt('SingletArray', 0, opt);
 opt.formatversion = jsonopt('FormatVersion', 3, opt);
 opt.compressarraysize = jsonopt('CompressArraySize', 300, opt);
+opt.zipscalar_ = ~isempty(opt.compression) && opt.compressarraysize < 1;   % scalars are compressed too
 opt.compressstringsize = jsonopt('CompressStringSize', inf, opt);
 opt.intformat = jsonopt('IntFormat', '%.0f', opt);
 opt.floatformat = jsonopt('FloatFormat', '%.16g', opt);
@@ -473,7 +474,7 @@ else
 end
 
 sep1 = [',', nl];
-fast = (isempty(name) && opt.singletarray == 0 && ~opt.arraytostruct);
+fast = (isempty(name) && nextlevel > 0 && opt.singletarray == 0 && ~opt.arraytostruct && ~opt.zipscalar_);   % (a root scalar keeps its [ ])
 inner = opt.pads_{nextlevel + 1};
 quote = ws.quote;
 done = false(1, itemlen);
@@ -563,7 +564,7 @@ for e = k(:)'
     dnames{e} = decodevarname(names{e}, opt.unpackhex);
 end
 quote = ws.quote;
-fast = (opt.singletarray == 0 && ~opt.nosubstruct_ && ~opt.arraytostruct);
+fast = (opt.singletarray == 0 && ~opt.nosubstruct_ && ~opt.arraytostruct && ~opt.zipscalar_);
 ffmt = opt.floatformat;
 inner = opt.pads_{level + (dim(1) > 1) + 1 + forcearray + 1};
 plainstr = ~strcmp(dnames, '_ArrayZipData_') & ~strcmp(names, byteStreamField);
@@ -809,7 +810,7 @@ function txt = structlist2json_(cells, name, level, opt)
 % writes it: those with the same member names written together as one struct array
 n = numel(cells);
 txt = cell(1, n);
-if (opt.singletarray || opt.nosubstruct_ || opt.arraytostruct)
+if (opt.singletarray || opt.nosubstruct_ || opt.arraytostruct || opt.zipscalar_)
     for k = 1:n
         txt{k} = struct2json(name, cells{k}, level, opt);
     end
