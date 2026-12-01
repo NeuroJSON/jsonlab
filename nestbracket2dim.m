@@ -64,6 +64,10 @@ dims = fliplr(dims);
 
 function isndarray = testuniform(count, maxval)
 isndarray = false;
+if (length(count) > 1 && max(count(1:end - 1)) == count(1))
+    isndarray = true;           % a flat list such as [1,2,3]: uniform, however many commas
+    return
+end
 if (length(count) > 2)
     idx = find(count(2:end) == count(1), 1);
     if (idx == length(count) - 2 && count(1) < maxval)
@@ -73,7 +77,9 @@ if (length(count) > 2)
     if (~isempty(idx) && mod(length(count) - 1, idx + 1) == 0)
         count2d = reshape(count(1:end - 1), idx + 1, []);
         if (all(diff(count2d') == 0))
-            isndarray = true;
+            % every element has the same bracket pattern; the first must also be uniform, or
+            % a repeated ragged block such as [[[1,2,3],[4]],[[1,2,3],[4]]] passes
+            isndarray = (count(2) == count(1)) || idx < 3 || testuniform(count(2:idx + 1) - 1, maxval - 1);
         end
     end
 end

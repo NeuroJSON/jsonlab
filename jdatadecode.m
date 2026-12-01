@@ -1,4 +1,4 @@
-function newdata = jdatadecode(data, varargin)
+function [newdata, opt] = jdatadecode(data, varargin)
 %
 % newdata=jdatadecode(data,opt,...)
 %

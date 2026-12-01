@@ -226,7 +226,7 @@ if (jsonopt('BuiltinJSON', 0, opt) && exist('jsonencode', 'builtin'))
     end
 end
 
-if (jsonopt('PreEncode', 1, opt))
+if (jsonopt('PreEncode', 1, opt) && needsjd_(obj, opt))
     obj = jdataencode(obj, 'Base64', 1, 'UseArrayZipSize', 0, opt);
 end
 
@@ -268,6 +268,14 @@ end
 
 % Pre-compute whitespace strings for performance
 opt.ws_ = opt.whitespaces_;
+opt.arraytypefield_ = encodevarname('_ArrayType_', opt.unpackhex);
+opt.bytestreamfield_ = encodevarname('_ByteStream_', opt.unpackhex);
+% the indentation of each level (0 to 1023), built once rather than at every value
+opt.pads_ = cell(1, 1024);
+opt.pads_{1} = '';
+for k = 2:1024
+    opt.pads_{k} = [opt.pads_{k - 1}, opt.ws_.tab];
+end
 
 nl = whitespaces.newline;
 
@@ -318,6 +326,56 @@ end
 if (nargout > 0 || isempty(filename))
     output = json;
 end
+
+%% -------------------------------------------------------------------------
+function name = dvn_(name, opt)
+% decodevarname, for the names that may hold an encoded character (0x..)
+if (~isempty(strfind(name, '0x')))
+    name = decodevarname(name, opt.unpackhex);
+end
+
+%% -------------------------------------------------------------------------
+function tf = needsjd_(x, opt)
+% whether jdataencode would change x: only for what is not a plain value (an N-D, complex,
+% sparse or large numeric array, a map, a table, an object, ...); checked a level of the tree
+% at a time, all values of the level together
+tf = true;
+if (jsonopt('AnnotateArray', 0, opt) || jsonopt('UseArrayShape', 0, opt) || jsonopt('NestArray', 0, opt))
+    return
+end
+L = {x};
+zip = ~isempty(opt.compression);
+while (~isempty(L))
+    isch = cellfun('isclass', L, 'char');
+    isce = cellfun('isclass', L, 'cell');
+    isst = cellfun('isclass', L, 'struct');
+    isnum = cellfun('islogical', L);
+    for cls = {'double', 'single', 'int8', 'uint8', 'int16', 'uint16', 'int32', 'uint32', 'int64', 'uint64'}
+        isnum = isnum | cellfun('isclass', L, cls{1});
+    end
+    if (~all(isch | isce | isst | isnum))
+        return                          % a map, a table, an object, a string array, ...
+    end
+    if (any(isnum))
+        v = L(isnum);
+        if (any(cellfun('ndims', v) > 2) || ~all(cellfun('isreal', v)))
+            return
+        end
+        if (zip && any(cellfun('prodofsize', v) > opt.compressarraysize))
+            return
+        end
+        if (any(cellfun(@issparse, v(cellfun('isclass', v, 'double') | cellfun('islogical', v)))))
+            return
+        end
+    end
+    if (~any(isce | isst))
+        break
+    end
+    kids = [cellfun(@(c) reshape(c, [], 1), L(isce), 'UniformOutput', false); ...
+            cellfun(@(s) reshape(struct2cell(s(:)), [], 1), L(isst), 'UniformOutput', false)];
+    L = vertcat(kids{:});
+end
+tf = false;
 
 %% -------------------------------------------------------------------------
 function txt = obj2json(name, item, level, varargin)
@@ -378,17 +436,17 @@ nl = ws.newline;
 bracketlevel = ~opt.singletcell;
 
 if (len > bracketlevel)
-    padding0 = repmat(ws.tab, 1, level);
+    padding0 = opt.pads_{level + 1};
     if (~isempty(name))
-        txt = {[padding0, ws.quote, decodevarname(name, opt.unpackhex), ws.quote, ':', ws.array(1), nl]};
+        txt = {[padding0, ws.quote, dvn_(name, opt), ws.quote, ':', ws.array(1), nl]};
         name = '';
     else
         txt = {[padding0, ws.array(1), nl]};
     end
 elseif (len == 0)
-    padding0 = repmat(ws.tab, 1, level);
+    padding0 = opt.pads_{level + 1};
     if (~isempty(name))
-        txt = [padding0, ws.quote, decodevarname(name, opt.unpackhex), ws.quote, ':', ws.array];
+        txt = [padding0, ws.quote, dvn_(name, opt), ws.quote, ':', ws.array];
     else
         txt = [padding0, ws.array];
     end
@@ -415,8 +473,33 @@ else
 end
 
 sep1 = [',', nl];
+fast = (isempty(name) && opt.singletarray == 0 && ~opt.arraytostruct);
+inner = opt.pads_{nextlevel + 1};
+quote = ws.quote;
+done = false(1, itemlen);
+if (fast && itemlen > 1)
+    isS = find(cellfun('isclass', item, 'struct') & cellfun('prodofsize', item) == 1);
+    if (numel(isS) > 1)
+        stxt = cell(1, itemlen);
+        stxt(isS) = structlist2json_(item(isS), '', nextlevel, opt);
+        done(isS) = true;
+    end
+end
 for i = 1:itemlen
-    outcell{idx} = obj2json(name, item{i}, nextlevel, opt);
+    v = item{i};
+    if (done(i))
+        outcell{idx} = stxt{i};
+    elseif (fast && numel(v) == 1 && isa(v, 'double') && isreal(v) && ~issparse(v) && isfinite(v))
+        outcell{idx} = [inner, sprintf(opt.floatformat, v)];
+    elseif (fast && ischar(v) && size(v, 1) == 1 && ndims(v) == 2 && numel(v) < opt.compressstringsize)
+        b = double(v);
+        if (any(b < 32 | b > 126 | b == 34 | b == 92))
+            v = escapejsonstring(v, opt);
+        end
+        outcell{idx} = [inner, quote, v, quote];
+    else
+        outcell{idx} = obj2json(name, v, nextlevel, opt);
+    end
     idx = idx + 1;
     if (i < itemlen)
         outcell{idx} = sep1;
@@ -425,7 +508,7 @@ for i = 1:itemlen
 end
 
 if (len > bracketlevel)
-    padding0 = repmat(ws.tab, 1, level);
+    padding0 = opt.pads_{level + 1};
     outcell{idx} = [nl, padding0, ws.array(2)];
     idx = idx + 1;
 end
@@ -448,19 +531,18 @@ nl = ws.newline;
 tab = ws.tab;
 
 % Pre-compute padding strings once
-padding0 = repmat(tab, 1, level);
-padding2 = repmat(tab, 1, level + 1);
-padding1 = repmat(tab, 1, level + (dim(1) > 1) + forcearray);
+padding0 = opt.pads_{level + 1};
+padding2 = opt.pads_{level + 1 + 1};
+padding1 = opt.pads_{level + (dim(1) > 1) + forcearray + 1};
 
 % Check for ArrayType annotation once
-arrayTypeField = encodevarname('_ArrayType_', opt.unpackhex);
-if (isfield(item, arrayTypeField))
+if (isfield(item, opt.arraytypefield_))
     opt.nosubstruct_ = 1;
 end
 
 if (isempty(item))
     if (~isempty(name))
-        txt = [padding0, ws.quote, decodevarname(name, opt.unpackhex), ws.quote, ':', ws.array];
+        txt = [padding0, ws.quote, dvn_(name, opt), ws.quote, ':', ws.array];
     else
         txt = [padding0, ws.array];
     end
@@ -472,8 +554,20 @@ names = fieldnames(item);
 numfields = length(names);
 
 % Pre-encode field names and check ByteStream once
-byteStreamField = encodevarname('_ByteStream_', opt.unpackhex);
-decodedName = decodevarname(name, opt.unpackhex);
+byteStreamField = opt.bytestreamfield_;
+% the members written here rather than through obj2json: real double and logical scalars and
+% one-line strings, as mat2json/str2json write them
+dnames = names;
+k = find(~cellfun('isempty', strfind(names, '0x')));
+for e = k(:)'
+    dnames{e} = decodevarname(names{e}, opt.unpackhex);
+end
+quote = ws.quote;
+fast = (opt.singletarray == 0 && ~opt.nosubstruct_ && ~opt.arraytostruct);
+ffmt = opt.floatformat;
+inner = opt.pads_{level + (dim(1) > 1) + 1 + forcearray + 1};
+plainstr = ~strcmp(dnames, '_ArrayZipData_') & ~strcmp(names, byteStreamField);
+decodedName = dvn_(name, opt);
 
 % Estimate output size and pre-allocate
 estsize = len * (numfields * 4 + 10) + 20;
@@ -495,6 +589,17 @@ end
 levelInner = level + (dim(1) > 1) + 1 + forcearray;
 commaNl = [',', nl];
 
+% a struct array: all its members written at once
+if (fast && len > 1)
+    body = structarray2json_(item, names, dnames, plainstr, dim, padding1, padding2, inner, levelInner, opt);
+    if (forcearray)
+        txt = [outcell{1:idx - 1}, body, nl, padding0, ws.array(2)];
+    else
+        txt = [outcell{1:idx - 1}, body];
+    end
+    return
+end
+
 for j = 1:dim(2)
     if (dim(1) > 1)
         outcell{idx} = [padding2, ws.array(1), nl];
@@ -513,7 +618,25 @@ for j = 1:dim(2)
             for e = 1:numfields
                 fname = names{e};
                 fval = itemij.(fname);
-                if (opt.nosubstruct_ && ischar(fval)) || strcmp(fname, byteStreamField)
+                if (fast && numel(fval) == 1 && (isa(fval, 'double') || islogical(fval)) && isreal(fval) && ...
+                    ~issparse(fval) && isfinite(fval))
+                    if (islogical(fval))
+                        if (fval)
+                            outcell{idx} = [inner, quote, dnames{e}, quote, ':true'];
+                        else
+                            outcell{idx} = [inner, quote, dnames{e}, quote, ':false'];
+                        end
+                    else
+                        outcell{idx} = [inner, quote, dnames{e}, quote, ':', sprintf(ffmt, fval)];
+                    end
+                elseif (fast && ischar(fval) && size(fval, 1) == 1 && ndims(fval) == 2 && plainstr(e) && ...
+                        numel(fval) < opt.compressstringsize)
+                    b = double(fval);
+                    if (any(b < 32 | b > 126 | b == 34 | b == 92))
+                        fval = escapejsonstring(fval, opt);
+                    end
+                    outcell{idx} = [inner, quote, dnames{e}, quote, ':', quote, fval, quote];
+                elseif (opt.nosubstruct_ && ischar(fval)) || strcmp(fname, byteStreamField)
                     outcell{idx} = str2json(fname, fval, levelInner, opt);
                 else
                     outcell{idx} = obj2json(fname, fval, levelInner, opt);
@@ -548,6 +671,183 @@ if (forcearray)
     idx = idx + 1;
 end
 txt = [outcell{1:idx - 1}];
+
+%% -------------------------------------------------------------------------
+function txt = structarray2json_(item, names, dnames, plainstr, dim, padding1, padding2, inner, levelInner, opt, open)
+% (with open: the opening of each element, and txt a cell of the elements' texts)
+% the elements of a struct array, as struct2json writes them one by one: the members that are
+% numbers, logicals and one-line strings of all elements formatted together, the rest by obj2json
+ws = opt.ws_;
+nl = ws.newline;
+q = ws.quote;
+N = numel(item);
+F = numel(names);
+commaNl = [',', nl];
+if (F > 0)
+    C = reshape(struct2cell(item(:)), F, N);
+    V = C;
+    P = cell(F, N);
+    P(:) = {''};
+    Q = P;
+    sz = cellfun('prodofsize', C);
+    isd = cellfun('isclass', C, 'double');
+    isl = cellfun('islogical', C);
+    num = (isd | isl) & sz == 1 & cellfun('isreal', C);
+    if (any(num(:)))
+        vals = C(num);
+        x = [vals{:}];
+        keep = true(size(vals));
+        if (issparse(x))
+            keep = ~cellfun(@issparse, vals(:))';
+            x = full(x);
+        end
+        keep = keep(:)' & isfinite(double(x(:)'));
+        k = find(num);
+        num(k(~keep)) = false;
+        k = k(keep);
+        x = x(keep);
+        lg = isl(k);
+        txt = cell(1, numel(k));
+        tf = {'false', 'true'};
+        txt(lg) = tf(double(x(lg)) + 1);
+        if (any(~lg))
+            s = sprintf([opt.floatformat char(1)], double(x(~lg)));
+            pos = find(s == char(1));
+            s(pos) = [];
+            txt(~lg) = mat2cell(s, 1, diff([0, pos]) - 1);
+        end
+        V(k) = txt;
+        pn = cell(F, 1);
+        for e = 1:F
+            pn{e} = [inner, q, dnames{e}, q, ':'];
+        end
+        [r, ~] = ind2sub([F, N], k);
+        P(k) = pn(r);
+    end
+    str = cellfun('isclass', C, 'char') & cellfun('size', C, 1) == 1 & cellfun('ndims', C) == 2 & ...
+          plainstr(:, ones(1, N)) & sz < opt.compressstringsize;
+    if (any(str(:)))
+        k = find(str);
+        vals = C(k);
+        all1 = [vals{:}];
+        b = double(all1);
+        cb = cumsum(b < 32 | b > 126 | b == 34 | b == 92);
+        en = cumsum(sz(k));
+        en = en(:)';
+        st = [0, en(1:end - 1)];
+        cbz = [0, cb];
+        bad = find(cbz(en + 1) - cbz(st + 1) > 0);
+        for i = bad
+            vals{i} = escapejsonstring(vals{i}, opt);
+        end
+        V(k) = vals;
+        ps = cell(F, 1);
+        for e = 1:F
+            ps{e} = [inner, q, dnames{e}, q, ':', q];
+        end
+        [r, ~] = ind2sub([F, N], k);
+        P(k) = ps(r);
+        Q(k) = {q};
+    end
+    % the rest: the scalar structs of a member together, the others one by one
+    other = ~num & ~str;
+    if (any(other(:)))
+        bsf = opt.bytestreamfield_;
+        sst = other & cellfun('isclass', C, 'struct') & sz == 1;
+        for e = 1:F
+            k = find(sst(e, :));
+            if (numel(k) > 1 && ~strcmp(names{e}, bsf))
+                V(e, k) = structlist2json_(C(e, k), names{e}, levelInner, opt);
+                other(e, k) = false;
+            end
+        end
+        for i = find(other(:))'
+            [e, ~] = ind2sub([F, N], i);
+            if (strcmp(names{e}, bsf))
+                V{i} = str2json(names{e}, C{i}, levelInner, opt);
+            else
+                V{i} = obj2json(names{e}, C{i}, levelInner, opt);
+            end
+        end
+    end
+    B = cell(4 * F + 4, N);
+    B(3:4:4 * F, :) = P;
+    B(4:4:4 * F + 1, :) = V;
+    B(5:4:4 * F + 2, :) = Q;
+    B(6:4:4 * F + 3, :) = {commaNl};
+    B(4 * F + 2, :) = {nl};
+else
+    B = cell(4, N);
+end
+B(2, :) = {[padding1, ws.obj(1), nl]};
+B(end - 1, :) = {[padding1, ws.obj(2)]};
+B(1, :) = {''};
+if (nargin > 10)
+    B(2, :) = {open};
+    B(end, :) = {''};
+    cl = sum(cellfun('length', B), 1);
+    txt = mat2cell([B{:}], 1, cl);
+    return
+end
+% the separators between elements, and the brackets of each column of a 2-D struct array
+[i, j] = ind2sub(dim, 1:N);
+B(1, :) = {''};
+B(end, :) = {commaNl};
+last = (i == dim(1));
+if (dim(1) > 1)
+    B(1, i == 1) = {[padding2, ws.array(1), nl]};
+    B(end, last & j < dim(2)) = {[nl, padding2, ws.array(2), commaNl]};
+    B(end, last & j == dim(2)) = {[nl, padding2, ws.array(2)]};
+else
+    B(end, last & j == dim(2)) = {''};
+end
+txt = [B{:}];
+
+%% -------------------------------------------------------------------------
+function txt = structlist2json_(cells, name, level, opt)
+% the texts of the scalar structs cells{k}, each as struct2json(name, cells{k}, level, opt)
+% writes it: those with the same member names written together as one struct array
+n = numel(cells);
+txt = cell(1, n);
+if (opt.singletarray || opt.nosubstruct_ || opt.arraytostruct)
+    for k = 1:n
+        txt{k} = struct2json(name, cells{k}, level, opt);
+    end
+    return
+end
+sig = cell(1, n);
+for k = 1:n
+    f = fieldnames(cells{k});
+    sig{k} = sprintf('%s,', f{:});
+end
+[us, ~, g] = unique(sig);
+ws = opt.ws_;
+q = ws.quote;
+padding1 = opt.pads_{level + 1};
+if (isempty(name))
+    open = [padding1, ws.obj(1), ws.newline];
+else
+    open = [padding1, q, dvn_(name, opt), q, ':', ws.obj(1), ws.newline];
+end
+for u = 1:numel(us)
+    k = find(g == u);
+    names = fieldnames(cells{k(1)});
+    if (numel(k) == 1 || any(strcmp(names, opt.arraytypefield_)))
+        for i = k(:)'
+            txt{i} = struct2json(name, cells{i}, level, opt);
+        end
+        continue
+    end
+    S = [cells{k}];
+    dnames = names;
+    j = find(~cellfun('isempty', strfind(names, '0x')));
+    for e = j(:)'
+        dnames{e} = decodevarname(names{e}, opt.unpackhex);
+    end
+    plainstr = ~strcmp(dnames, '_ArrayZipData_') & ~strcmp(names, opt.bytestreamfield_);
+    txt(k) = structarray2json_(S, names, dnames, plainstr, [1, numel(k)], padding1, '', ...
+                               opt.pads_{level + 2}, level + 1, opt, open);
+end
 
 %% -------------------------------------------------------------------------
 function txt = map2json(name, item, level, opt)
@@ -592,12 +892,12 @@ if ((itemtype == 1 && ~strcmp(item.KeyType, 'char')) || (itemtype == 2 && ~strcm
 end
 
 ws = opt.ws_;
-padding0 = repmat(ws.tab, 1, level);
+padding0 = opt.pads_{level + 1};
 nl = ws.newline;
 
 if (isempty(item))
     if (~isempty(name))
-        txt = [padding0, ws.quote, decodevarname(name, opt.unpackhex), ws.quote, ':', ws.array];
+        txt = [padding0, ws.quote, dvn_(name, opt), ws.quote, ':', ws.array];
     else
         txt = [padding0, ws.array];
     end
@@ -610,7 +910,7 @@ outcell = cell(1, maxlen);
 idx = 1;
 
 if (~isempty(name))
-    outcell{idx} = [padding0, ws.quote, decodevarname(name, opt.unpackhex), ws.quote, ':', ws.obj(1), nl];
+    outcell{idx} = [padding0, ws.quote, dvn_(name, opt), ws.quote, ':', ws.obj(1), nl];
 else
     outcell{idx} = [padding0, ws.obj(1), nl];
 end
@@ -648,11 +948,11 @@ end
 item = reshape(item, max(size(item), [1 0]));
 len = size(item, 1);
 ws = opt.ws_;
-padding1 = repmat(ws.tab, 1, level);
+padding1 = opt.pads_{level + 1};
 nl = ws.newline;
 quote = ws.quote;
 
-decodedname = decodevarname(name, opt.unpackhex);
+decodedname = dvn_(name, opt);
 isArrayZipData = strcmp('_ArrayZipData_', decodedname);
 
 % Fast path for single-row strings (most common case)
@@ -671,7 +971,7 @@ if (len == 1)
 end
 
 % Multi-row string handling
-padding0 = repmat(ws.tab, 1, level + 1);
+padding0 = opt.pads_{level + 1 + 1};
 sep = ws.sep;
 
 % Pre-allocate for multi-row
@@ -712,8 +1012,8 @@ if (~isnumeric(item) && ~islogical(item) && ~ischar(item))
     error('input is not an array');
 end
 ws = opt.ws_;
-padding1 = repmat(ws.tab, 1, level);
-padding0 = repmat(ws.tab, 1, level + 1);
+padding1 = opt.pads_{level + 1};
+padding0 = opt.pads_{level + 1 + 1};
 nl = ws.newline;
 sep = ws.sep;
 
@@ -743,14 +1043,14 @@ if (~opt.nosubstruct_ && (((isnest == 0) && length(size(item)) > 2) || issparse(
     if (isempty(name))
         txt = [padding1, '{', nl, padding0, '"_ArrayType_":"', classname, '",', nl, padding0, '"_ArraySize_":', sizestr, ',', nl];
     else
-        txt = [padding1, '"', decodevarname(name, opt.unpackhex), '":{', nl, padding0, '"_ArrayType_":"', classname, '",', nl, padding0, '"_ArraySize_":', sizestr, ',', nl];
+        txt = [padding1, '"', dvn_(name, opt), '":{', nl, padding0, '"_ArrayType_":"', classname, '",', nl, padding0, '"_ArraySize_":', sizestr, ',', nl];
     end
 else
     numtxt = matdata2json(item, level + 1, opt);
     if (isempty(name))
         txt = [padding1, numtxt];
     else
-        txt = [padding1, ws.quote, decodevarname(name, opt.unpackhex), ws.quote, ':', numtxt];
+        txt = [padding1, ws.quote, dvn_(name, opt), ws.quote, ':', numtxt];
     end
     return
 end
@@ -903,7 +1203,7 @@ if (size(mat, 1) == 1)
     level = level - 1;
 else
     pre = [ws.array(1), nl];
-    post = [nl, repmat(tab, 1, level - 1), ws.array(2)];
+    post = [nl, opt.pads_{level - 1 + 1}, ws.array(2)];
 end
 
 if (isempty(mat))
@@ -932,7 +1232,7 @@ else
     formatstr = [ws.array(1), repmat([floatformat ','], 1, ncols - 1), floatformat, ws.array(2), ',', nl];
 end
 if (size(mat, 1) > 1 && opt.arrayindent == 1)
-    formatstr = [repmat(tab, 1, level), formatstr];
+    formatstr = [opt.pads_{level + 1}, formatstr];
 end
 
 txt = sprintf(formatstr, permute(mat, ndims(mat):-1:1));
