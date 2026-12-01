@@ -229,6 +229,11 @@ opt.type2byte_ = struct('uint8', 1, 'int8', 1, 'int16', 2, 'uint16', 2, ...
 
 [~, ~, systemendian] = computer;
 opt.flipendian_ = (systemendian ~= upper(jsonopt('Endian', 'L', opt)));
+% scalars and one-line strings written in place (leafbj_), in BJData's default form only
+opt.atname_ = encodevarname('_ArrayType_');   % (once: struct2ubjson tests every struct for it)
+opt.fastleaf_ = ~opt.messagepack && ~opt.ubjson && ~opt.debug && ~opt.keeptype && ...
+    ~opt.flipendian_ && opt.singletarray == 0 && ~opt.arraytostruct && ...
+    (isempty(opt.compression) || opt.compressarraysize >= 1);
 
 % Initialize type markers
 if (~opt.messagepack)
@@ -275,7 +280,7 @@ if (opt.formatversion >= 4 && ~opt.messagepack && ~opt.ubjson)
     end
 end
 
-if (~skippreencode && jsonopt('PreEncode', 1, opt))
+if (~skippreencode && jsonopt('PreEncode', 1, opt) && needsjd_(obj, opt))
     obj = jdataencode(obj, 'Base64', 0, 'UseArrayZipSize', opt.messagepack, 'DateTime', (opt.formatversion < 4), opt);
 end
 
@@ -431,6 +436,12 @@ end
 if (~strcmp(Amarker{1}, '['))
     am0 = Imsgpk_(dim(1), 220, 144, opt);
 end
+% (the items written column-wise when there are many: scalars and strings at once, scalar
+% structs grouped by their fields)
+pre = {};
+if (opt.fastleaf_ && isempty(name) && len > 1)
+    pre = reshape(coltexts_(reshape(item, 1, []), level + (len > bracketlevel), opt, ''), size(item));
+end
 for j = 1:dim(2)
     if (dim(1) > 1)
         partIdx = partIdx + 1;
@@ -438,6 +449,17 @@ for j = 1:dim(2)
     end
     for i = 1:dim(1)
         partIdx = partIdx + 1;
+        if (~isempty(pre))
+            parts{partIdx} = pre{i, j};
+            continue
+        end
+        if (opt.fastleaf_ && isempty(name))
+            t = leafbj_(item{i, j}, opt);
+            if (~isempty(t))
+                parts{partIdx} = t;
+                continue
+            end
+        end
         parts{partIdx} = char(obj2ubjson(name, item{i, j}, level + (len > bracketlevel), opt));
     end
     if (dim(1) > 1)
@@ -492,7 +514,7 @@ forcearray = (len > 1 || (opt.singletarray == 1 && level > 0));
 Amarker = opt.AM_;
 Omarker = opt.OM_;
 
-if (isfield(item, encodevarname('_ArrayType_')))
+if (isfield(item, opt.atname_))
     opt.nosubstruct_ = 1;
 end
 
@@ -536,6 +558,16 @@ for j = 1:dim(2)
             currentItem = item(i, j);
             for e = 1:length(fnames)
                 partIdx = partIdx + 1;
+                if (opt.fastleaf_)
+                    v = currentItem.(fnames{e});
+                    t = leafbj_(v, opt);
+                    if (~isempty(t))
+                        parts{partIdx} = [nm_(fnames{e}, opt) t];
+                        continue
+                    end
+                    parts{partIdx} = obj2ubjson(fnames{e}, v, level + (dim(1) > 1) + 1 + forcearray, opt);
+                    continue
+                end
                 parts{partIdx} = obj2ubjson(fnames{e}, currentItem.(fnames{e}), ...
                                             level + (dim(1) > 1) + 1 + forcearray, opt);
             end
@@ -585,14 +617,14 @@ for f = 1:nfields
     % Collect all values for this field
     allvals = {item.(names{f})};
 
-    % Find first non-empty value to determine type
+    % Find first non-empty value to determine type (the checks below: on the whole column)
     val1 = [];
-    for r = 1:nrecords
-        if (~isempty(allvals{r}))
-            val1 = allvals{r};
-            break
-        end
+    nonempty = ~cellfun('isempty', allvals);
+    r1 = find(nonempty, 1);
+    if (~isempty(r1))
+        val1 = allvals{r1};
     end
+    ne = allvals(nonempty);
 
     % If all values are empty, treat as empty string field
     if (isempty(val1))
@@ -614,19 +646,10 @@ for f = 1:nfields
             return
         end
 
-        % Check ALL records (including first one)
-        for r = 1:nrecords
-            valr = allvals{r};
-            if isempty(valr)
-                % Empty is OK, will be filled with zeros
-                continue
-            end
-            if (~isvector(valr) || numel(valr) ~= arrsize)
-                return  % Size mismatch - cannot use SOA
-            end
-            if (~strcmp(class(valr), class(val1)))
-                return  % Type mismatch - cannot use SOA
-            end
+        % Check ALL records (including first one); empty ones are filled with zeros
+        if (~all(cellfun('ndims', ne) == 2 & (cellfun('size', ne, 1) == 1 | cellfun('size', ne, 2) == 1) & ...
+                 cellfun('prodofsize', ne) == arrsize & cellfun('isclass', ne, class(val1))))
+            return  % Size or type mismatch - cannot use SOA
         end
         types{f} = 'fixedarray';
         markers{f} = ['[' repmat(elemmarker, 1, arrsize) ']'];
@@ -639,32 +662,17 @@ for f = 1:nfields
             return
         end
         % Verify uniformity - all must be scalar of same type (or empty)
-        for r = 1:nrecords
-            valr = allvals{r};
-            if isempty(valr)
-                continue  % Empty is OK
-            end
-            if (~isscalar(valr))
-                return  % Must be scalar
-            end
-            if (~strcmp(class(valr), class(val1)) && ~(islogical(val1) && islogical(valr)))
-                return  % Type mismatch
-            end
+        if (~all(cellfun('prodofsize', ne) == 1 & cellfun('ndims', ne) == 2))
+            return  % Must be scalar
+        end
+        if (~all(cellfun('isclass', ne, class(val1))))
+            return  % Type mismatch
         end
 
     elseif (ischar(val1) && (isrow(val1) || isempty(val1)))
         % String field - verify ALL are char row vectors or empty
-        for r = 1:nrecords
-            valr = allvals{r};
-            if isempty(valr)
-                continue  % Empty is OK
-            end
-            if (~ischar(valr))
-                return  % Must be char
-            end
-            if (~isempty(valr) && ~isrow(valr))
-                return  % Must be row vector
-            end
+        if (~all(cellfun('isclass', ne, 'char') & cellfun('size', ne, 1) == 1 & cellfun('ndims', ne) == 2))
+            return  % Must be char rows
         end
         types{f} = 'string';
         markers{f} = '';
@@ -675,11 +683,12 @@ for f = 1:nfields
         if (isempty(subnames))
             return
         end
-        for r = 1:nrecords
-            valr = allvals{r};
-            if (~isstruct(valr) || ~isscalar(valr) || ~isequal(fieldnames(valr), subnames))
-                return
-            end
+        if (~all(cellfun('isclass', allvals, 'struct') & cellfun('prodofsize', allvals) == 1))
+            return
+        end
+        fns = cellfun(@fieldnames, allvals, 'UniformOutput', false);
+        if (~all(cellfun('prodofsize', fns) == numel(subnames)) || ~isequal(vertcat(fns{:}), repmat(subnames, nrecords, 1)))
+            return
         end
         [cansub, subinfo] = struct2soa([allvals{:}]', opt);
         if (~cansub)
@@ -779,16 +788,12 @@ nrecords = length(allstrings);
 meta = struct('fixedlen', 0, 'dict', {{}}, 'offsettype', '');
 
 % Ensure all are char
-for i = 1:nrecords
-    if isempty(allstrings{i}) || ~ischar(allstrings{i})
-        allstrings{i} = '';
-    end
-end
+allstrings(cellfun('isempty', allstrings) | ~cellfun('isclass', allstrings, 'char')) = {''};
 
 [nunique, idx] = unique(allstrings, 'first');
 uniquestrings = allstrings(sort(idx));
 nunique = length(uniquestrings);
-lens = cellfun(@length, allstrings);
+lens = cellfun('length', allstrings);
 maxlen = max([lens, 0]);
 force_offset = (opt.soathreshold == 0);
 
@@ -798,9 +803,15 @@ if nunique / nrecords <= opt.soathreshold && nunique <= 65535 && ~force_offset
     meta.dict = uniquestrings;
     meta.offsettype = mininttype(nunique);
     marker = ['[$S#' I_(int32(nunique), opt)];
-    for i = 1:nunique
-        marker = [marker I_(int32(length(uniquestrings{i})), opt) uniquestrings{i}];
+    ul = cellfun('length', uniquestrings);
+    pre = cell(1, nunique);
+    short = (ul < 256) & (~opt.flipendian_ && ~opt.debug && strcmp(opt.IM_(1), 'U'));
+    pre(short) = num2cell([repmat('U', nnz(short), 1), char(ul(short)')], 2)';
+    for i = find(~short)
+        pre{i} = I_(int32(ul(i)), opt);
     end
+    X = [pre; reshape(uniquestrings, 1, [])];
+    marker = [marker X{:}];
     return
 end
 
@@ -858,7 +869,11 @@ for f = 1:nfields
 
         case 'fixedarray'
             am = arraymeta{f};
-            if (iscell(coldata))
+            if (iscell(coldata) && all(cellfun('size', coldata, 1) == 1))
+                mat = reshape([coldata{:}], am.size, [])';             % (all rows: at once)
+            elseif (iscell(coldata) && all(cellfun('size', coldata, 2) == 1))
+                mat = [coldata{:}]';
+            elseif (iscell(coldata))
                 mat = cell2mat(cellfun(@(x) x(:)', coldata(:), 'UniformOutput', false));  % one row per record
             else
                 mat = coldata;
@@ -884,14 +899,28 @@ for f = 1:nfields
         case 'fixedstring'
             fixedlen = strmeta{f}.fixedlen;
             strbytes = char(zeros(1, nrecords * fixedlen));
-            for r = 1:nrecords
-                s = coldata{r};
-                if ~ischar(s)
-                    s = '';
+            coldata = reshape(coldata, 1, []);  % (a table's column: a column cell)
+            coldata(~cellfun('isclass', coldata, 'char')) = {''};
+            sl = cellfun('length', coldata);
+            if (all(sl <= fixedlen))
+                % (all at once: each string's characters at its record's slot)
+                g = [coldata{:}];
+                if (~isempty(g))
+                    rid = zeros(1, numel(g));
+                    st = cumsum([1, sl(1:end - 1)]);
+                    k = find(sl > 0);
+                    rid(st(k)) = 1;
+                    rid = cumsum(rid);
+                    r = k(rid);
+                    strbytes((r - 1) * fixedlen + (1:numel(g)) - st(r) + 1) = g;
                 end
-                slen = min(length(s), fixedlen);
-                if (slen > 0)
-                    strbytes((r - 1) * fixedlen + (1:slen)) = s(1:slen);
+            else
+                for r = 1:nrecords
+                    s = coldata{r};
+                    slen = min(length(s), fixedlen);
+                    if (slen > 0)
+                        strbytes((r - 1) * fixedlen + (1:slen)) = s(1:slen);
+                    end
                 end
             end
             payloadparts{f} = strbytes;
@@ -916,7 +945,11 @@ for f = 1:nfields
             deferred = [deferred subdeferred];
 
         otherwise
-            numdata = cellfun(@(x) cast(x, types{f}), coldata);
+            if (all(cellfun('prodofsize', coldata) == 1))
+                numdata = cast([coldata{:}], types{f});   % (one class, or with filled zeros)
+            else
+                numdata = cellfun(@(x) cast(x, types{f}), coldata);
+            end
             if (opt.flipendian_)
                 numdata = swapbytes(numdata);
             end
@@ -935,7 +968,11 @@ function coldata = fillempties(coldata, typename, arraymeta)
 if nargin < 3
     arraymeta = [];
 end
-for i = 1:length(coldata)
+e = find(cellfun('isempty', coldata));
+if (isempty(e))
+    return
+end
+for i = e(1)
     if isempty(coldata{i})
         switch typename
             case 'logical'
@@ -951,6 +988,7 @@ for i = 1:length(coldata)
             otherwise
                 coldata{i} = 0;  % integers and floats default to 0
         end
+        coldata(e) = coldata(i);    % (every empty one: the same default)
     end
 end
 
@@ -1021,7 +1059,10 @@ for f = 1:length(soainfo.types)
         else
             allstrings = {item.(soainfo.names{f})};
         end
-        allstrings = cellfun(@(x) char(x), allstrings, 'UniformOutput', false);
+        k = ~cellfun('isclass', allstrings, 'char');
+        if (any(k))
+            allstrings(k) = cellfun(@(x) char(x), allstrings(k), 'UniformOutput', false);
+        end
         [soainfo.types{f}, soainfo.markers{f}, soainfo.strmeta{f}] = soastrtype(allstrings, opt);
     elseif (strcmp(soainfo.types{f}, 'substruct'))
         if (istable)
@@ -1951,4 +1992,254 @@ elseif ~isempty(datakind) && strcmp(datakind, 'bytes')
 else
     % Generic jdict
     txt = obj2ubjson(name, item.v(), level, opt);
+end
+
+%% -------------------------------------------------------------------------
+function txt = leafbj_(v, opt)
+% a scalar (logical, number) or a one-line string as obj2ubjson writes it in BJData's default
+% form (opt.fastleaf_), at once; [] for anything else (the general code writes it)
+txt = [];
+if (ischar(v))
+    n = numel(v);
+    if (n < 256 && n < opt.compressstringsize && (size(v, 1) == 1 || (n == 0 && ndims(v) == 2 && size(v, 2) == 0)) && ...
+        (opt.isoctave || all(v < 256)))
+        if (n == 1)
+            txt = ['C' v];
+        else
+            txt = ['SU' char(n) reshape(v, 1, [])];
+        end
+    end
+    return
+end
+if (numel(v) ~= 1 || issparse(v))
+    return
+end
+if (islogical(v))
+    if (v)
+        txt = 'T';
+    else
+        txt = 'F';
+    end
+    return
+end
+if (~isreal(v) || ~(isa(v, 'double') || isa(v, 'single') || isinteger(v)))
+    return
+end
+x = double(v);
+if (isinteger(v) || (x == fix(x) && ~isinf(x)))
+    if (x >= 0)
+        if (x < 256)
+            txt = ['U' char(x)];
+        elseif (x < 65536)
+            txt = ['u' char(typecast(uint16(x), 'uint8'))];
+        elseif (x < 4294967296)
+            txt = ['m' char(typecast(uint32(x), 'uint8'))];
+        end
+    elseif (x >= -128)
+        txt = ['i' char(typecast(int8(x), 'uint8'))];
+    elseif (x >= -32768)
+        txt = ['I' char(typecast(int16(x), 'uint8'))];
+    elseif (x >= -2147483648)
+        txt = ['l' char(typecast(int32(x), 'uint8'))];
+    end
+elseif (isa(v, 'double'))
+    txt = ['D' char(typecast(v, 'uint8'))];
+else
+    txt = ['d' char(typecast(v, 'uint8'))];
+end
+
+%% -------------------------------------------------------------------------
+function val = nm_(name, opt)
+% N_(decodevarname(name)) for a field name, at once when it is short
+if (~isempty(strfind(name, '0x')))
+    name = decodevarname(name, opt.unpackhex);
+end
+if (length(name) < 256 && (opt.isoctave || all(name < 256)))
+    val = ['U' char(length(name)) name];
+else
+    val = N_(name, opt);
+end
+
+%% -------------------------------------------------------------------------
+function tf = needsjd_(x, opt)
+% whether jdataencode would change x: only for what is not a plain value (an N-D, complex,
+% sparse or large numeric array, a map, a table, an object, ...); checked a level of the tree
+% at a time, all values of the level together
+tf = true;
+if (jsonopt('AnnotateArray', 0, opt) || jsonopt('UseArrayShape', 0, opt) || jsonopt('NestArray', 0, opt))
+    return
+end
+L = {x};
+zip = ~isempty(opt.compression);
+while (~isempty(L))
+    isch = cellfun('isclass', L, 'char');
+    isce = cellfun('isclass', L, 'cell');
+    isst = cellfun('isclass', L, 'struct');
+    isnum = cellfun('islogical', L);
+    for cls = {'double', 'single', 'int8', 'uint8', 'int16', 'uint16', 'int32', 'uint32', 'int64', 'uint64'}
+        isnum = isnum | cellfun('isclass', L, cls{1});
+    end
+    if (~all(isch | isce | isst | isnum))
+        return                          % a map, a table, an object, a string array, ...
+    end
+    if (any(isnum))
+        v = L(isnum);
+        if (any(cellfun('ndims', v) > 2) || ~all(cellfun('isreal', v)))
+            return
+        end
+        if (zip && any(cellfun('prodofsize', v) > opt.compressarraysize))
+            return
+        end
+        if (any(cellfun(@issparse, v(cellfun('isclass', v, 'double') | cellfun('islogical', v)))))
+            return
+        end
+    end
+    if (~any(isce | isst))
+        break
+    end
+    one = isst & cellfun('prodofsize', L) == 1;  % (scalar structs: struct2cell gives a column)
+    kids = [cellfun(@(c) reshape(c, [], 1), L(isce), 'UniformOutput', false); ...
+            cellfun(@struct2cell, L(one), 'UniformOutput', false); ...
+            cellfun(@(s) reshape(struct2cell(s(:)), [], 1), L(isst & ~one), 'UniformOutput', false)];
+    L = vertcat(kids{:});
+end
+tf = false;
+
+%% -------------------------------------------------------------------------
+function [t, named] = coltexts_(c, level, opt, fname)
+% the texts of values c (a row cell) as obj2ubjson writes them (opt.fastleaf_): scalars and
+% one-line strings at once, scalar structs by structtexts_, the rest one by one; named(k): t{k}
+% holds the member name fname too (the rest are to be prefixed with it)
+n = numel(c);
+t = cell(1, n);
+named = false(1, n);
+done = false(1, n);
+np = cellfun('prodofsize', c);
+% one-line strings
+j = find(cellfun('isclass', c, 'char'));
+if (~isempty(j))
+    len = np(j);
+    ok = len < 256 & len < opt.compressstringsize & (cellfun('size', c(j), 1) == 1 | ...
+         (len == 0 & cellfun('ndims', c(j)) == 2 & cellfun('size', c(j), 1) == 0 & cellfun('size', c(j), 2) == 0));
+    if (~opt.isoctave && any(ok))
+        k = j(ok);
+        g = [c{k}];
+        h = cumsum([0, double(g) > 255]);
+        e = cumsum(len(ok));
+        ok(ok) = (h(e + 1) - h(e - len(ok) + 1)) == 0;
+    end
+    j1 = j(ok & len == 1);
+    if (~isempty(j1))
+        t(j1) = num2cell([repmat('C', numel(j1), 1), [c{j1}]'], 2)';
+    end
+    sel = ok & len ~= 1;
+    j2 = j(sel);
+    if (~isempty(j2))
+        L = len(sel);
+        X = [num2cell([repmat('SU', numel(j2), 1), char(L(:))], 2)'; c(j2)];
+        t(j2) = mat2cell([X{:}], 1, L + 3);
+    end
+    done(j(ok)) = true;
+end
+% logical scalars
+j = find(cellfun('islogical', c) & np == 1);
+if (~isempty(j))
+    j = j(~cellfun(@issparse, c(j)));
+    v = [c{j}];
+    t(j(v)) = {'T'};
+    t(j(~v)) = {'F'};
+    done(j) = true;
+end
+% real numeric scalars, by class: a minimal integer type for whole numbers (as I_ picks it)
+cls = {'double', 'single', 'int8', 'uint8', 'int16', 'uint16', 'int32', 'uint32', 'int64', 'uint64'};
+for q = 1:numel(cls)
+    j = find(cellfun('isclass', c, cls{q}) & np == 1 & ~done);
+    if (isempty(j))
+        continue
+    end
+    j = j(cellfun('isreal', c(j)));
+    if (q == 1)
+        j = j(~cellfun(@issparse, c(j)));
+    end
+    if (isempty(j))
+        continue
+    end
+    x = double([c{j}]);
+    if (q > 2)
+        isint = true(size(x));
+    else
+        isint = x == fix(x) & ~isinf(x);
+    end
+    groups = {x >= 0 & x < 256, 'U', 'uint8'; x >= 256 & x < 65536, 'u', 'uint16'; ...
+              x >= 65536 & x < 4294967296, 'm', 'uint32'; x < 0 & x >= -128, 'i', 'int8'; ...
+              x < -128 & x >= -32768, 'I', 'int16'; x < -32768 & x >= -2147483648, 'l', 'int32'};
+    for r = 1:size(groups, 1)
+        k = find(isint & groups{r, 1});
+        if (isempty(k))
+            continue
+        end
+        b = reshape(typecast(cast(x(k), groups{r, 3}), 'uint8'), [], numel(k));
+        t(j(k)) = num2cell([repmat(groups{r, 2}, numel(k), 1), char(b')], 2)';
+        done(j(k)) = true;
+    end
+    k = find(~isint);
+    if (~isempty(k))
+        if (q == 1)
+            b = reshape(typecast(x(k), 'uint8'), 8, []);
+            t(j(k)) = num2cell([repmat('D', numel(k), 1), char(b')], 2)';
+        else
+            b = reshape(typecast(single(x(k)), 'uint8'), 4, []);
+            t(j(k)) = num2cell([repmat('d', numel(k), 1), char(b')], 2)';
+        end
+        done(j(k)) = true;
+    end
+end
+% scalar structs
+j = find(cellfun('isclass', c, 'struct') & np == 1 & ~done);
+if (~isempty(j))
+    t(j) = structtexts_(c(j), level, opt);
+    done(j) = true;
+end
+% the rest
+for k = find(~done)
+    if (isempty(fname))
+        t{k} = char(obj2ubjson('', c{k}, level, opt));
+    else
+        t{k} = char(obj2ubjson(fname, c{k}, level, opt));
+        named(k) = true;
+    end
+end
+
+%% -------------------------------------------------------------------------
+function T = structtexts_(S, level, opt)
+% the texts of scalar structs S (a row cell) as struct2ubjson writes each: grouped by their
+% field names, each group written a field at a time over all its structs (coltexts_)
+n = numel(S);
+T = cell(1, n);
+F = cellfun(@fieldnames, S, 'UniformOutput', false);
+key = cellfun(@(f) sprintf('%s,', f{:}), F, 'UniformOutput', false);
+[~, ~, g] = unique(key);
+for gi = 1:max(g)
+    idx = find(g == gi);
+    fn = F{idx(1)};
+    if (any(strcmp(fn, opt.atname_)))
+        for k = idx(:)'                 % (annotated: the members' own rules)
+            T{k} = char(obj2ubjson('', S{k}, level, opt));
+        end
+        continue
+    end
+    m = numel(idx);
+    nf = numel(fn);
+    G = [S{idx}];
+    C = reshape(struct2cell(G), nf, m);
+    X = cell(2 * nf + 2, m);
+    X(1, :) = {'{'};
+    X(end, :) = {'}'};
+    for f = 1:nf
+        [tf, named] = coltexts_(C(f, :), level + 1, opt, fn{f});
+        X(2 * f, :) = {nm_(fn{f}, opt)};
+        X(2 * f, named) = {''};
+        X(2 * f + 1, :) = tf;
+    end
+    T(idx) = mat2cell([X{:}], 1, sum(cellfun('length', X), 1));
 end
