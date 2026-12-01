@@ -969,7 +969,7 @@ if (~isempty(j))
         w = ismember(lw, {'true', 'false', 'null', 'yes', 'no', 'on', 'off'});
         f1 = f1(k);
         num = ismember(f1, '0123456789+-.iInN') & (ismember(lw, {'.inf', '.nan', 'inf', 'nan', '-.inf', '+.inf', '-inf', '+inf'}) | ...
-              ~cellfun('isempty', regexp(items(k), '^[+-]?((\d+\.?\d*|\d*\.\d+)([eE][+-]?\d+)?|0[xX][0-9a-fA-F]+)$', 'once')));
+                                                   ~cellfun('isempty', regexp(items(k), '^[+-]?((\d+\.?\d*|\d*\.\d+)([eE][+-]?\d+)?|0[xX][0-9a-fA-F]+)$', 'once')));
         q(k) = w | num;
     end
     q = q & len > 0;

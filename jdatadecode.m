@@ -1065,7 +1065,6 @@ end
 tf = ~isempty(v) && (islogical(v) || isnumeric(v)) && logical(v(1));
 end
 
-
 %% -------------------------------------------------------------------------
 function tab = jdatatable_(cols, raw, opt)
 % a decoded _TableData_ as a MATLAB table: a struct of columns (a 1-D column, decoded as a

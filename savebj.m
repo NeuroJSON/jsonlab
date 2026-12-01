@@ -2120,7 +2120,7 @@ j = find(cellfun('isclass', c, 'char'));
 if (~isempty(j))
     len = np(j);
     ok = len < 256 & len < opt.compressstringsize & (cellfun('size', c(j), 1) == 1 | ...
-         (len == 0 & cellfun('ndims', c(j)) == 2 & cellfun('size', c(j), 1) == 0 & cellfun('size', c(j), 2) == 0));
+                                                     (len == 0 & cellfun('ndims', c(j)) == 2 & cellfun('size', c(j), 1) == 0 & cellfun('size', c(j), 2) == 0));
     if (~opt.isoctave && any(ok))
         k = j(ok);
         g = [c{k}];

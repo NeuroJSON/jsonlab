@@ -94,7 +94,6 @@ opt.usemap = jsonopt('UseMap', 0, opt);
 opt.unpackhex = jsonopt('UnpackHex', 1, opt);
 opt.fastarrayparser = jsonopt('FastArrayParser', 1, opt);
 
-
 if (~ischar(yamlstr))
     yamlstr = char(yamlstr);
 end

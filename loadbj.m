@@ -1251,7 +1251,7 @@ elseif all(cellfun(@(x) (isnumeric(x) || islogical(x)) && isscalar(x), elems))
         arrval = cellfun(@double, elems);
     end
 elseif all(cellfun(@(x) (isnumeric(x) || islogical(x)) && isrow(x) && isequal(size(x), size(elems{1})) && ...
-                    strcmp(class(x), class(elems{1})), elems))
+                   strcmp(class(x), class(elems{1})), elems))
     arrval = vertcat(elems{:});
 else
     arrval = elems;

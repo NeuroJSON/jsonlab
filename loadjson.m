@@ -278,110 +278,110 @@ if (nargout <= 1 && jsonopt('MmapOnly', 0, opt) == 0 && jsonopt('FastArrayParser
     end
 end
 if (~fastok)
-inputlen = length(jsonstring);
-inputstr = jsonstring;
+    inputlen = length(jsonstring);
+    inputstr = jsonstring;
 
-% OPTIMIZATION: Precompute next non-whitespace position lookup table
-ws = (inputstr == ' ' | inputstr == char(9) | inputstr == char(10) | inputstr == char(13));
-nonws_idx = find(~ws);
-if ~isempty(nonws_idx)
-    marker = repmat(inputlen + 1, 1, inputlen);
-    marker(nonws_idx) = nonws_idx;
-    if (exist('cummin', 'builtin'))
-        cummin_ = @cummin;
+    % OPTIMIZATION: Precompute next non-whitespace position lookup table
+    ws = (inputstr == ' ' | inputstr == char(9) | inputstr == char(10) | inputstr == char(13));
+    nonws_idx = find(~ws);
+    if ~isempty(nonws_idx)
+        marker = repmat(inputlen + 1, 1, inputlen);
+        marker(nonws_idx) = nonws_idx;
+        if (exist('cummin', 'builtin'))
+            cummin_ = @cummin;
+        else
+            cummin_ = @(x) arrayfun(@(i) min(x(1:i)), 1:length(x));
+        end
+        opt.next_nonws_ = fliplr(cummin_(fliplr(marker)));
     else
-        cummin_ = @(x) arrayfun(@(i) min(x(1:i)), 1:length(x));
+        opt.next_nonws_ = repmat(inputlen + 1, 1, inputlen);
     end
-    opt.next_nonws_ = fliplr(cummin_(fliplr(marker)));
-else
-    opt.next_nonws_ = repmat(inputlen + 1, 1, inputlen);
-end
-opt.inputlen_ = inputlen;
-opt.utf8bytes_ = exist('OCTAVE_VERSION', 'builtin') ~= 0;   % Octave's char holds UTF-8 bytes
+    opt.inputlen_ = inputlen;
+    opt.utf8bytes_ = exist('OCTAVE_VERSION', 'builtin') ~= 0;   % Octave's char holds UTF-8 bytes
 
-% Precompute array tokens for fast array parsing
-arraytokenidx = find(inputstr == '[' | inputstr == ']');
-arraytoken = inputstr(arraytokenidx);
+    % Precompute array tokens for fast array parsing
+    arraytokenidx = find(inputstr == '[' | inputstr == ']');
+    arraytoken = inputstr(arraytokenidx);
 
-% String delimiters and escape chars identified to improve speed:
-esc = find(inputstr == '"' | inputstr == '\');
+    % String delimiters and escape chars identified to improve speed:
+    esc = find(inputstr == '"' | inputstr == '\');
 
-opt.arraytoken_ = arraytoken;
-opt.arraytokenidx_ = arraytokenidx;
-opt.simplifycell = jsonopt('SimplifyCell', 1, opt);
-opt.simplifycellarray = jsonopt('SimplifyCellArray', opt.simplifycell, opt);
-opt.formatversion = jsonopt('FormatVersion', 3, opt);
-opt.fastarrayparser = jsonopt('FastArrayParser', 1, opt);
-opt.parsestringarray = jsonopt('ParseStringArray', 0, opt);
-opt.usemap = jsonopt('UseMap', 0, opt);
-opt.arraydepth_ = 1;
-opt.mmaponly = jsonopt('MmapOnly', 0, opt);
+    opt.arraytoken_ = arraytoken;
+    opt.arraytokenidx_ = arraytokenidx;
+    opt.simplifycell = jsonopt('SimplifyCell', 1, opt);
+    opt.simplifycellarray = jsonopt('SimplifyCellArray', opt.simplifycell, opt);
+    opt.formatversion = jsonopt('FormatVersion', 3, opt);
+    opt.fastarrayparser = jsonopt('FastArrayParser', 1, opt);
+    opt.parsestringarray = jsonopt('ParseStringArray', 0, opt);
+    opt.usemap = jsonopt('UseMap', 0, opt);
+    opt.arraydepth_ = 1;
+    opt.mmaponly = jsonopt('MmapOnly', 0, opt);
 
-if (jsonopt('ShowProgress', 0, opt) == 1)
-    opt.progressbar_ = waitbar(0, 'loading ...');
-end
+    if (jsonopt('ShowProgress', 0, opt) == 1)
+        opt.progressbar_ = waitbar(0, 'loading ...');
+    end
 
-objid = jsonopt('ObjectID', 0, opt);
-maxobjid = max(objid);
-if (maxobjid == 0)
-    maxobjid = inf;
-end
-opt.jsonpath_ = '$';
-needmmap = (nargout > 1 || opt.mmaponly);
-if needmmap
-    mmap = {};
-end
-if isempty(nonws_idx)
-    data = [];
-    inputlen = 0;
-end
+    objid = jsonopt('ObjectID', 0, opt);
+    maxobjid = max(objid);
+    if (maxobjid == 0)
+        maxobjid = inf;
+    end
+    opt.jsonpath_ = '$';
+    needmmap = (nargout > 1 || opt.mmaponly);
+    if needmmap
+        mmap = {};
+    end
+    if isempty(nonws_idx)
+        data = [];
+        inputlen = 0;
+    end
 
-jsoncount = 1;
-pos = 1;
-index_esc = 1;
-next_nonws = opt.next_nonws_;
+    jsoncount = 1;
+    pos = 1;
+    index_esc = 1;
+    next_nonws = opt.next_nonws_;
 
-while pos <= inputlen
-    % Inline next_char
-    pos = next_nonws(pos);
-    cc = inputstr(pos);
+    while pos <= inputlen
+        % Inline next_char
+        pos = next_nonws(pos);
+        cc = inputstr(pos);
 
-    switch cc
-        case '{'
-            if needmmap
-                mmap{end + 1} = {opt.jsonpath_, [pos, 0, mmap_before(inputstr, pos)]};
-                [data{jsoncount}, pos, index_esc, newmmap] = parse_object(inputstr, pos, esc, index_esc, opt);
-                if (pos < 0)
-                    opt.usemap = 1;
-                    [data{jsoncount}, pos, index_esc, newmmap] = parse_object(inputstr, -pos, esc, index_esc, opt);
+        switch cc
+            case '{'
+                if needmmap
+                    mmap{end + 1} = {opt.jsonpath_, [pos, 0, mmap_before(inputstr, pos)]};
+                    [data{jsoncount}, pos, index_esc, newmmap] = parse_object(inputstr, pos, esc, index_esc, opt);
+                    if (pos < 0)
+                        opt.usemap = 1;
+                        [data{jsoncount}, pos, index_esc, newmmap] = parse_object(inputstr, -pos, esc, index_esc, opt);
+                    end
+                    mmap{end}{2}(2) = mmap_length(inputstr, mmap{end}{2}(1), pos);
+                    mmap = [mmap(:); newmmap(:)];
+                else
+                    [data{jsoncount}, pos, index_esc] = parse_object(inputstr, pos, esc, index_esc, opt);
+                    if (pos < 0)
+                        opt.usemap = 1;
+                        [data{jsoncount}, pos, index_esc] = parse_object(inputstr, -pos, esc, index_esc, opt);
+                    end
                 end
-                mmap{end}{2}(2) = mmap_length(inputstr, mmap{end}{2}(1), pos);
-                mmap = [mmap(:); newmmap(:)];
-            else
-                [data{jsoncount}, pos, index_esc] = parse_object(inputstr, pos, esc, index_esc, opt);
-                if (pos < 0)
-                    opt.usemap = 1;
-                    [data{jsoncount}, pos, index_esc] = parse_object(inputstr, -pos, esc, index_esc, opt);
+            case '['
+                if needmmap
+                    mmap{end + 1} = {opt.jsonpath_, [pos, 0, mmap_before(inputstr, pos)]};
+                    [data{jsoncount}, pos, index_esc, newmmap] = parse_array(inputstr, pos, esc, index_esc, opt);
+                    mmap{end}{2}(2) = mmap_length(inputstr, mmap{end}{2}(1), pos);
+                    mmap = [mmap(:); newmmap(:)];
+                else
+                    [data{jsoncount}, pos, index_esc] = parse_array(inputstr, pos, esc, index_esc, opt);
                 end
-            end
-        case '['
-            if needmmap
-                mmap{end + 1} = {opt.jsonpath_, [pos, 0, mmap_before(inputstr, pos)]};
-                [data{jsoncount}, pos, index_esc, newmmap] = parse_array(inputstr, pos, esc, index_esc, opt);
-                mmap{end}{2}(2) = mmap_length(inputstr, mmap{end}{2}(1), pos);
-                mmap = [mmap(:); newmmap(:)];
-            else
-                [data{jsoncount}, pos, index_esc] = parse_array(inputstr, pos, esc, index_esc, opt);
-            end
-        otherwise
-            error_pos('Outer level structure must be an object or an array', inputstr, pos);
+            otherwise
+                error_pos('Outer level structure must be an object or an array', inputstr, pos);
+        end
+        if jsoncount >= maxobjid
+            break
+        end
+        opt.jsonpath_ = sprintf('$%d', jsoncount);
+        jsoncount = jsoncount + 1;
     end
-    if jsoncount >= maxobjid
-        break
-    end
-    opt.jsonpath_ = sprintf('$%d', jsoncount);
-    jsoncount = jsoncount + 1;
-end
 
 end
 
@@ -1546,10 +1546,10 @@ for c = fliplr(todo)
                 dopt = jdopt_(opt, tt, parent, vt, off, nchild, fnt, usemap, isopen);
             end
             try
-            V{c} = jdatadecode(V{c}, dopt);
-        catch
-            return                      % the element-by-element parser, and its warning
-        end
+                V{c} = jdatadecode(V{c}, dopt);
+            catch
+                return                      % the element-by-element parser, and its warning
+            end
         end
         continue
     end
