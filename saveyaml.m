@@ -82,19 +82,19 @@ opt.parselogical = jsonopt('ParseLogical', 1, opt);
 opt.singletarray = jsonopt('SingletArray', 0, opt);
 opt.unpackhex = jsonopt('UnpackHex', 1, opt);
 opt.indent_base = repmat(' ', 1, opt.indent);
+opt.pads_ = cell(1, 4097);                % (the indentation strings: made once)
+for k = 0:4096
+    opt.pads_{k + 1} = char(32 * ones(1, k));
+end
 
 % Define strjoin_ for compatibility with older MATLAB/Octave
-if exist('strjoin', 'builtin') || exist('strjoin', 'file')
-    opt.strjoin_ = @strjoin;
-else
-    opt.strjoin_ = @(c, d) sprintf([repmat(['%s' d], 1, length(c) - 1) '%s'], c{:});
-end
+opt.strjoin_ = @joinlines_;              % (strjoin is an M-file, and not in older MATLAB)
 
 rootisarray = 0;
 rootlevel = 0;
 forceroot = jsonopt('ForceRootName', 0, opt);
 
-if (jsonopt('PreEncode', 1, opt))
+if (jsonopt('PreEncode', 1, opt) && needsjd_(obj, opt))
     obj = jdataencode(obj, 'Base64', 1, 'UseArrayZipSize', 0, opt);
 end
 
@@ -170,12 +170,12 @@ if (~iscell(item) && ~isa(item, 'string'))
 end
 
 len = numel(item);
-indent_str = repmat(' ', 1, level * opt.indent);
+indent_str = opt.pads_{level * opt.indent + 1};
 nl = sprintf('\n');
 
 if (len == 0)
     if (~isempty(name))
-        txt = [indent_str, decodevarname(name, opt.unpackhex), ': []'];
+        txt = [indent_str, dvn_(name, opt), ': []'];
     else
         txt = [indent_str, '[]'];
     end
@@ -186,16 +186,39 @@ listlevel = level;
 if (~isempty(name))
     listlevel = level + 1;
 end
-listindent = repmat(' ', 1, listlevel * opt.indent);
+listindent = opt.pads_{listlevel * opt.indent + 1};
 
 lines = {};
 if (~isempty(name))
-    lines{end + 1} = [indent_str, decodevarname(name, opt.unpackhex), ':'];
+    lines{end + 1} = [indent_str, dvn_(name, opt), ':'];
 end
 
+% (the items' texts column-wise when there are many: see coltexts_; and when no line of them
+% has blanks that strtrim would drop, each re-indented at once: "- " before the first line, two
+% more spaces before the others)
+pre = {};
+if (len >= 1 && iscell(item))
+    F = coltexts_(reshape(item, 1, []), listlevel, opt, '');
+    pre = joincols_(F);
+    if (cleanlines_(pre))
+        pre = regexprep(regexprep(pre, '^ +', ''), '\n', [nl, '  ']);
+        X = [repmat({[listindent, '- ']}, 1, len); pre];
+        lines = [lines, joincols_(X)];
+        txt = opt.strjoin_(lines, nl);
+        return
+    end
+end
 for i = 1:len
-    lineitem = obj2yaml('', item{i}, listlevel, opt);
-    itemlines = regexp(lineitem, '\r?\n', 'split');
+    if (~isempty(pre))
+        lineitem = pre{i};
+    else
+        lineitem = obj2yaml('', item{i}, listlevel, opt);
+    end
+    if (any(lineitem == 10))
+        itemlines = regexp(lineitem, '\r?\n', 'split');
+    else
+        itemlines = {lineitem};         % (one line: nothing to split)
+    end
 
     firstline = strtrim(itemlines{1});
     if isempty(firstline)
@@ -211,7 +234,7 @@ for i = 1:len
             if ~isempty(stripped)
                 origspaces = length(origline) - length(stripped);
                 newspaces = origspaces + 2;
-                lines{end + 1} = [repmat(' ', 1, newspaces), stripped];
+                lines{end + 1} = [opt.pads_{newspaces + 1}, stripped];
             end
         end
     end
@@ -226,12 +249,12 @@ if (~isstruct(item))
 end
 
 len = numel(item);
-indent_str = repmat(' ', 1, level * opt.indent);
+indent_str = opt.pads_{level * opt.indent + 1};
 nl = sprintf('\n');
 
 if (isempty(item))
     if (~isempty(name))
-        txt = [indent_str, decodevarname(name, opt.unpackhex), ': {}'];
+        txt = [indent_str, dvn_(name, opt), ': {}'];
     else
         txt = [indent_str, '{}'];
     end
@@ -241,14 +264,14 @@ end
 if (len > 1)
     % Array of structs - represent as list
     if (~isempty(name))
-        header = [indent_str, decodevarname(name, opt.unpackhex), ':'];
+        header = [indent_str, dvn_(name, opt), ':'];
         listindent = (level + 1) * opt.indent;
     else
         header = '';
         listindent = level * opt.indent;
     end
 
-    listpad = repmat(' ', 1, listindent);
+    listpad = opt.pads_{listindent + 1};
 
     names = fieldnames(item(1));
     numfields = length(names);
@@ -275,7 +298,7 @@ if (len > 1)
         end
 
         % Remaining fields
-        fieldpad = repmat(' ', 1, listindent + opt.indent);
+        fieldpad = opt.pads_{listindent + opt.indent + 1};
         for e = 2:numfields
             fieldname = names{e};
             fieldval = item(i).(fieldname);
@@ -297,7 +320,7 @@ else
     numfields = length(names);
     if (~isempty(name))
         lines = cell(1, numfields + 1);
-        lines{1} = [indent_str, decodevarname(name, opt.unpackhex), ':'];
+        lines{1} = [indent_str, dvn_(name, opt), ':'];
         for e = 1:numfields
             lines{e + 1} = obj2yaml(names{e}, item.(names{e}), level + 1, opt);
         end
@@ -472,7 +495,7 @@ if (~iscell(val))
     val = num2cell(val);
 end
 
-indent_str = repmat(' ', 1, level * opt.indent);
+indent_str = opt.pads_{level * opt.indent + 1};
 nl = sprintf('\n');
 
 if (isempty(item))
@@ -487,7 +510,7 @@ end
 numkeys = length(names);
 if (~isempty(name))
     lines = cell(1, numkeys + 1);
-    lines{1} = [indent_str, decodevarname(name, opt.unpackhex), ':'];
+    lines{1} = [indent_str, dvn_(name, opt), ':'];
     for i = 1:numkeys
         if (ischar(names{i}))
             lines{i + 1} = obj2yaml(names{i}, val{i}, level + 1, opt);
@@ -514,15 +537,15 @@ if (~ischar(item))
     error('input is not a string');
 end
 
-indent_str = repmat(' ', 1, level * opt.indent);
+indent_str = opt.pads_{level * opt.indent + 1};
 nl = sprintf('\n');
 
 nrows = size(item, 1);
 if (nrows > 1)
-    indent2 = [indent_str, repmat(' ', 1, opt.indent)];
+    indent2 = [indent_str, opt.pads_{opt.indent + 1}];
     if (~isempty(name))
         lines = cell(1, nrows + 1);
-        lines{1} = [indent_str, decodevarname(name, opt.unpackhex), ': |'];
+        lines{1} = [indent_str, dvn_(name, opt), ': |'];
         for i = 1:nrows
             lines{i + 1} = [indent2, strtrim(item(i, :))];
         end
@@ -541,7 +564,7 @@ else
     % Handle empty string
     if isempty(item)
         if (~isempty(name))
-            txt = [indent_str, decodevarname(name, opt.unpackhex), ': ""'];
+            txt = [indent_str, dvn_(name, opt), ': ""'];
         else
             txt = [indent_str, '""'];
         end
@@ -581,7 +604,7 @@ else
     end
 
     if (~isempty(name))
-        txt = [indent_str, decodevarname(name, opt.unpackhex), ': ', item];
+        txt = [indent_str, dvn_(name, opt), ': ', item];
     else
         txt = [indent_str, item];
     end
@@ -625,7 +648,7 @@ if (~isnumeric(item) && ~islogical(item))
     error('input is not an array');
 end
 
-indent_str = repmat(' ', 1, level * opt.indent);
+indent_str = opt.pads_{level * opt.indent + 1};
 nl = sprintf('\n');
 
 if (isempty(item))
@@ -637,7 +660,7 @@ if (isempty(item))
     end
 
     if (~isempty(name))
-        txt = [indent_str, decodevarname(name, opt.unpackhex), ': ', valstr];
+        txt = [indent_str, dvn_(name, opt), ': ', valstr];
     else
         txt = [indent_str, valstr];
     end
@@ -652,7 +675,7 @@ if (islogical(item) && opt.parselogical)
             valstr = 'false';
         end
         if (~isempty(name))
-            txt = [indent_str, decodevarname(name, opt.unpackhex), ': ', valstr];
+            txt = [indent_str, dvn_(name, opt), ': ', valstr];
         else
             txt = [indent_str, valstr];
         end
@@ -676,7 +699,7 @@ if (numel(item) == 1)
     end
 
     if (~isempty(name))
-        txt = [indent_str, decodevarname(name, opt.unpackhex), ': ', valstr];
+        txt = [indent_str, dvn_(name, opt), ': ', valstr];
     else
         txt = [indent_str, valstr];
     end
@@ -700,36 +723,59 @@ if (isvector(item))
         end
 
         if (~isempty(name))
-            txt = [indent_str, decodevarname(name, opt.unpackhex), ': ', valstr];
+            txt = [indent_str, dvn_(name, opt), ': ', valstr];
         else
             txt = [indent_str, valstr];
         end
+    elseif (isreal(item) && numel(strfind(fmtstr, '%')) == 1)
+        % Column vector - use list style (all lines by one sprintf)
+        if (~isempty(name))
+            hdr = [indent_str, dvn_(name, opt), ':', nl];
+            nextpad = opt.pads_{(level + 1) * opt.indent + 1};
+        else
+            hdr = '';
+            nextpad = opt.pads_{level * opt.indent + 1};
+        end
+        txt = sprintf([nextpad, '- [', fmtstr, ']', nl], item);
+        txt = [hdr, txt(1:end - 1)];
     else
         % Column vector - use list style
         n = length(item);
         if (~isempty(name))
             lines = cell(1, n + 1);
-            lines{1} = [indent_str, decodevarname(name, opt.unpackhex), ':'];
-            nextpad = repmat(' ', 1, (level + 1) * opt.indent);
+            lines{1} = [indent_str, dvn_(name, opt), ':'];
+            nextpad = opt.pads_{(level + 1) * opt.indent + 1};
             for i = 1:n
                 lines{i + 1} = [nextpad, '- [', sprintf(fmtstr, item(i)), ']'];
             end
         else
             lines = cell(1, n);
-            nextpad = repmat(' ', 1, level * opt.indent);
+            nextpad = opt.pads_{level * opt.indent + 1};
             for i = 1:n
                 lines{i} = [nextpad, '- [', sprintf(fmtstr, item(i)), ']'];
             end
         end
         txt = opt.strjoin_(lines, nl);
     end
+elseif (ndims(item) == 2 && isreal(item) && numel(strfind(fmtstr, '%')) == 1)
+    % a matrix: a "- [a, b, ...]" line a row, all by one sprintf over the rows
+    ncols = size(item, 2);
+    if (~isempty(name))
+        hdr = [indent_str, dvn_(name, opt), ':', nl];
+        nextpad = opt.pads_{(level + 1) * opt.indent + 1};
+    else
+        hdr = '';
+        nextpad = opt.pads_{level * opt.indent + 1};
+    end
+    txt = sprintf([nextpad, '- [', repmat(fmtstr_sep, 1, ncols - 1), fmtstr, ']', nl], item.');
+    txt = [hdr, txt(1:end - 1)];
 else
     nrows = size(item, 1);
     ncols = size(item, 2);
     if (~isempty(name))
         lines = cell(1, nrows + 1);
-        lines{1} = [indent_str, decodevarname(name, opt.unpackhex), ':'];
-        nextpad = repmat(' ', 1, (level + 1) * opt.indent);
+        lines{1} = [indent_str, dvn_(name, opt), ':'];
+        nextpad = opt.pads_{(level + 1) * opt.indent + 1};
         for i = 1:nrows
             row = item(i, :);
             if ncols > 1
@@ -741,7 +787,7 @@ else
         end
     else
         lines = cell(1, nrows);
-        nextpad = repmat(' ', 1, level * opt.indent);
+        nextpad = opt.pads_{level * opt.indent + 1};
         for i = 1:nrows
             row = item(i, :);
             if ncols > 1
@@ -775,7 +821,7 @@ end
 
 %% -------------------------------------------------------------------------
 function txt = any2yaml(name, item, level, opt)
-indent_str = repmat(' ', 1, level * opt.indent);
+indent_str = opt.pads_{level * opt.indent + 1};
 txt = [indent_str, name, ': "unsupported type: ', class(item), '"'];
 
 %% -------------------------------------------------------------------------
@@ -795,3 +841,260 @@ newstr = strrep(newstr, '"', '\"');
 newstr = strrep(newstr, sprintf('\n'), '\n');
 newstr = strrep(newstr, sprintf('\r'), '\r');
 newstr = strrep(newstr, sprintf('\t'), '\t');
+
+%% -------------------------------------------------------------------------
+function s = joinlines_(c, d)
+% strjoin(c, d), for a row cell of char rows
+if (isempty(c))
+    s = '';
+    return
+end
+c = reshape(c, 1, []);
+c(2, :) = {d};
+c{2, end} = '';
+s = [c{:}];
+
+%% -------------------------------------------------------------------------
+function name = dvn_(name, opt)
+% decodevarname, for the names that may hold an encoded character (0x..)
+if (~isempty(strfind(name, '0x')))
+    name = decodevarname(name, opt.unpackhex);
+end
+
+%% -------------------------------------------------------------------------
+function tf = needsjd_(x, opt)
+% whether jdataencode would change x: only for what is not a plain value (an N-D, complex,
+% sparse array, a map, a table, an object, ...); checked a level of the tree at a time, all
+% values of the level together. With compression: always
+tf = true;
+if (jsonopt('AnnotateArray', 0, opt) || jsonopt('UseArrayShape', 0, opt) || jsonopt('NestArray', 0, opt) || ...
+    ~isempty(jsonopt('Compression', '', opt)))
+    return
+end
+L = {x};
+while (~isempty(L))
+    isch = cellfun('isclass', L, 'char');
+    isce = cellfun('isclass', L, 'cell');
+    isst = cellfun('isclass', L, 'struct');
+    isnum = cellfun('islogical', L);
+    for cls = {'double', 'single', 'int8', 'uint8', 'int16', 'uint16', 'int32', 'uint32', 'int64', 'uint64'}
+        isnum = isnum | cellfun('isclass', L, cls{1});
+    end
+    if (~all(isch | isce | isst | isnum))
+        return                          % a map, a table, an object, a string array, ...
+    end
+    if (any(isnum))
+        v = L(isnum);
+        if (any(cellfun('ndims', v) > 2) || ~all(cellfun('isreal', v)))
+            return
+        end
+        if (any(cellfun(@issparse, v(cellfun('isclass', v, 'double') | cellfun('islogical', v)))))
+            return
+        end
+    end
+    if (~any(isce | isst))
+        break
+    end
+    one = isst & cellfun('prodofsize', L) == 1;  % (scalar structs: struct2cell gives a column)
+    kids = [cellfun(@(c) reshape(c, [], 1), L(isce), 'UniformOutput', false); ...
+            cellfun(@struct2cell, L(one), 'UniformOutput', false); ...
+            cellfun(@(s) reshape(struct2cell(s(:)), [], 1), L(isst & ~one), 'UniformOutput', false)];
+    L = vertcat(kids{:});
+end
+tf = false;
+
+%% -------------------------------------------------------------------------
+function ok = cleanlines_(t)
+% whether every line of the texts t is non-empty, starts with spaces then a non-blank and ends
+% with a non-blank (so strtrim takes the leading spaces only)
+ok = false;
+if (isempty(t))
+    return
+end
+X = [t; repmat({char(10)}, 1, numel(t))];
+T = double([X{:}]);
+% (strtrim's blanks: Octave's char holds UTF-8 bytes, ASCII blanks only; MATLAB's, Unicode ones)
+W = (T == 0 | (T >= 9 & T <= 13) | T == 32);
+if (~exist('OCTAVE_VERSION', 'builtin'))
+    W = W | T == 133 | T == 160 | T == 5760 | (T >= 8192 & T <= 8202) | T == 8232 | T == 8233 | ...
+        T == 8239 | T == 8287 | T == 12288;
+end
+nlp = find(T == 10);
+if (any(T == 13) || any(W(max(nlp - 1, 1)) & nlp > 1) || T(1) == 10)
+    return                              % (a line ending in a blank, an empty line, a "\r")
+end
+% each line's first character after its leading spaces
+st = [1, nlp(1:end - 1) + 1];
+k = [find(T ~= 32), numel(T) + 1];
+fc = k(cumsum([true, T(1:end - 1) ~= 32]));
+fc = fc(st);
+ok = all(fc <= numel(T)) && ~any(W(fc));
+
+%% -------------------------------------------------------------------------
+function F = coltexts_(c, level, opt, fname)
+% obj2yaml(fname, c{k}, level, opt) of each value of c (a row cell), as fragments: column k of
+% F joined is the text of c{k}. One-line strings and scalars at once, scalar structs grouped by
+% their fields (structtexts_), the rest one by one
+n = numel(c);
+parts = {};                             % {columns, fragment rows}
+done = false(1, n);
+indent_str = opt.pads_{level * opt.indent + 1};
+if (isempty(fname))
+    pre = indent_str;
+else
+    pre = [indent_str, dvn_(fname, opt), ': '];
+end
+np = cellfun('prodofsize', c);
+% one-line strings (str2yaml): trimmed, quoted when YAML would read them otherwise
+j = find(cellfun('isclass', c, 'char') & cellfun('size', c, 1) <= 1 & cellfun('ndims', c) == 2);
+if (~isempty(j))
+    items = strtrim(c(j));
+    len = cellfun('length', items);
+    % (over all their characters at once: which hold a character YAML reads specially, which
+    % need escapes, their first characters)
+    g = [items{:}];
+    e = cumsum(len);
+    b0 = e - len;
+    nz = len > 0;
+    cs = cumsum([0, ismember(g, [' :#[]{},&*!|>''"%@', char([10 13 9])])]);
+    hassp = (cs(e + 1) - cs(b0 + 1)) > 0;
+    cs = cumsum([0, g == '\' | g == '"' | double(g) < 32]);
+    hasesc = (cs(e + 1) - cs(b0 + 1)) > 0;
+    f1 = char(zeros(1, numel(items)));
+    f1(nz) = g(b0(nz) + 1);
+    q = nz & (ismember(f1, '[{>|!&*`') | (len == 1 & ismember(f1, '-?')) | hassp);
+    k = find(~q & len > 0);
+    if (~isempty(k))
+        lw = lower(items(k));
+        w = ismember(lw, {'true', 'false', 'null', 'yes', 'no', 'on', 'off'});
+        f1 = f1(k);
+        num = ismember(f1, '0123456789+-.iInN') & (ismember(lw, {'.inf', '.nan', 'inf', 'nan', '-.inf', '+.inf', '-inf', '+inf'}) | ...
+              ~cellfun('isempty', regexp(items(k), '^[+-]?((\d+\.?\d*|\d*\.\d+)([eE][+-]?\d+)?|0[xX][0-9a-fA-F]+)$', 'once')));
+        q(k) = w | num;
+    end
+    q = q & len > 0;
+    m = numel(j);
+    R = [repmat({pre}, 1, m); cell(1, m); items; cell(1, m)];
+    R(2, :) = {''};
+    R(4, :) = {''};
+    if (any(q))
+        qi = find(q);
+        esc = hasesc(qi);
+        if (any(esc))
+            R(3, qi(esc)) = cellfun(@escapeyamlstring, items(qi(esc)), 'UniformOutput', false);
+        end
+        R(2, qi) = {'"'};
+        R(4, qi) = {'"'};
+    end
+    R(3, len == 0) = {'""'};
+    parts(end + 1, :) = {j, R};
+    done(j) = true;
+end
+% scalars (mat2yaml): true/false, .inf, -.inf, .nan, or the number in its format
+if (opt.parselogical)
+    j = find(cellfun('islogical', c) & np == 1);
+    j = j(~cellfun(@issparse, c(j)));
+    if (~isempty(j))
+        v = [c{j}];
+        x = repmat({'false'}, 1, numel(j));
+        x(v) = {'true'};
+        parts(end + 1, :) = {j, [repmat({pre}, 1, numel(j)); x]};
+        done(j) = true;
+    end
+end
+cls = {'double', 'single', 'int8', 'uint8', 'int16', 'uint16', 'int32', 'uint32'};
+for qc = 1:numel(cls)
+    j = find(cellfun('isclass', c, cls{qc}) & np == 1 & ~done);
+    if (isempty(j))
+        continue
+    end
+    j = j(cellfun('isreal', c(j)));
+    if (qc == 1)
+        j = j(~cellfun(@issparse, c(j)));
+    end
+    if (qc <= 2)
+        fmt = opt.floatformat;
+    else
+        fmt = opt.intformat;
+    end
+    if (isempty(j) || numel(strfind(fmt, '%')) ~= 1 || any(fmt == '\') || any(fmt == 10))
+        continue                        % (one value a format, its texts split at line breaks)
+    end
+    x = double([c{j}]);
+    v = cell(1, numel(j));
+    fin = isfinite(x);
+    v(isinf(x) & x > 0) = {'.inf'};
+    v(isinf(x) & x < 0) = {'-.inf'};
+    v(isnan(x)) = {'.nan'};
+    if (any(fin))
+        str = sprintf([fmt '\n'], x(fin));  % (not char(0): older MATLAB ends a format there)
+        z = find(str == 10);
+        v(fin) = mat2cell(str(str ~= 10), 1, diff([0, z]) - 1);
+    end
+    parts(end + 1, :) = {j, [repmat({pre}, 1, numel(j)); v]};
+    done(j) = true;
+end
+% scalar structs
+j = find(cellfun('isclass', c, 'struct') & np == 1 & ~done);
+if (~isempty(j))
+    parts(end + 1, :) = {j, structtexts_(c(j), level, opt, fname)};
+    done(j) = true;
+end
+j = find(~done);
+if (~isempty(j))
+    x = cell(1, numel(j));
+    for k = 1:numel(j)
+        x{k} = obj2yaml(fname, c{j(k)}, level, opt);
+    end
+    parts(end + 1, :) = {j, x};
+end
+% all in one fragment matrix ('' below the shorter columns)
+rows = 1;
+for k = 1:size(parts, 1)
+    rows = max(rows, size(parts{k, 2}, 1));
+end
+F = repmat({''}, rows, n);
+for k = 1:size(parts, 1)
+    F(1:size(parts{k, 2}, 1), parts{k, 1}) = parts{k, 2};
+end
+
+%% -------------------------------------------------------------------------
+function X = structtexts_(S, level, opt, fname)
+% obj2yaml(fname, S{k}, level, opt) of scalar structs (struct2yaml, one struct), as fragments
+% (one row: a text each): grouped by their field names, each group a field at a time over its
+% structs (coltexts_' fragments), then joined
+n = numel(S);
+nl = char(10);
+F = cellfun(@fieldnames, S, 'UniformOutput', false);
+key = cellfun(@(f) sprintf('%s,', f{:}), F, 'UniformOutput', false);
+[~, ~, g] = unique(key);
+flevel = level + ~isempty(fname);
+X = cell(1, n);
+for gi = 1:max(g)
+    idx = find(g == gi);
+    fn = F{idx(1)};
+    m = numel(idx);
+    nf = numel(fn);
+    C = reshape(struct2cell([S{idx}]), nf, m);
+    B = cell(0, m);
+    if (~isempty(fname))
+        B(1, :) = {[opt.pads_{level * opt.indent + 1}, dvn_(fname, opt), ':']};
+    end
+    for f = 1:nf
+        if (~isempty(B))
+            B(end + 1, :) = {nl}; %#ok<AGROW>
+        end
+        B = [B; coltexts_(C(f, :), flevel, opt, fn{f})]; %#ok<AGROW>
+    end
+    if (isempty(B))
+        X(idx) = {''};
+    else
+        X(idx) = joincols_(B);   % (one text each)
+    end
+end
+
+%% -------------------------------------------------------------------------
+function t = joincols_(X)
+% each column of the cell X joined into one text (a row cell)
+g = [X{:}];
+t = mat2cell(reshape(g, 1, numel(g)), 1, sum(cellfun('length', X), 1));

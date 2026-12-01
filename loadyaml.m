@@ -58,7 +58,8 @@ end
 
 if (~isempty(regexp(fname, '^\s*(http|https|ftp|file)://', 'once')))
     yamlstr = urlread(fname, webopt{:});
-elseif (exist(fname, 'file') && ~exist(fname, 'dir'))
+elseif (length(fname) < 4096 && ~any(fname == 10) && exist(fname, 'file') && ~exist(fname, 'dir'))
+    % (a long text, or one with line breaks, is no file name: exist is slow on it)
     try
         encoding = jsonopt('Encoding', '', opt);
         if (isempty(encoding))
@@ -102,7 +103,21 @@ end
 % nested blocks (mappings, lists, inline values), with multi-line strings, block scalars (| and >),
 % flow collections over several lines, anchors, aliases, merge keys (<<), tags and documents
 P = yaml_lines(yamlstr(:)', opt);
-docs = yaml_documents(P);
+% the common subset (one document of block mappings and lists, one-line scalars and flow lists)
+% read in bulk; anything else, and any error, by the line-by-line parser below
+fastok = false;
+hasjd = true;
+try
+    [d, fastok, hasjd] = fastyaml_(P);
+catch
+    fastok = false;
+end
+if (fastok)
+    docs = {d};
+else
+    hasjd = true;
+    docs = yaml_documents(P);
+end
 
 if (isempty(docs))
     data = [];
@@ -112,7 +127,7 @@ else
     data = docs;
 end
 
-if (jsonopt('JDataDecode', 1, opt) == 1)
+if (jsonopt('JDataDecode', 1, opt) == 1 && hasjd)   % (no JData member: nothing to decode)
     try
         data = jdatadecode(data, 'Base64', 1, 'Recursive', 1, opt);
     catch
@@ -153,12 +168,9 @@ en(idx(cr)) = en(idx(cr)) - 1;
 
 % the first non-blank character at or after each position, the last at or before it
 isblank = (s == 32 | s == 9);
-nb = 1:n + 1;
-nb([isblank, false]) = n + 1;
-nb = fliplr(cummin(fliplr(nb)));
-pb = 1:n;
-pb(isblank) = 0;
-pb = [0, cummax(pb)];
+k = [find(~isblank), n + 1];
+nb = k(cumsum([true, ~isblank]));       % (cummin/cummax: MATLAB R2014b and later)
+pb = [0, lastidx_(~isblank)];
 
 b = min(nb(st), en + 1);
 ce = max(pb(en + 1), b - 1);
@@ -1483,5 +1495,461 @@ if (allstruct && n > 0)
     end
     if (same)
         result = [cellarray{:}];
+    end
+end
+
+%% =========================================================================
+function r = lastidx_(c)
+% the last index up to each position where c holds, 0 before the first (cummax(c .* (1:n)))
+k = find(c);
+r = cumsum(c);
+r(r > 0) = k(r(r > 0));
+
+%% =========================================================================
+%% the fast path: the common subset in bulk
+%% =========================================================================
+function [data, ok, hasjd] = fastyaml_(P)
+% one document of block mappings and lists whose scalars are one line each (plain, quoted) and
+% whose flow collections close on their line, read with whole-array operations: the lines' list
+% markers, keys and values are found at once, every node's parent comes from the indentation (a
+% pass per indentation level), the scalars are typed at once, and only the containers are built
+% one by one. ok is false when the text is outside that subset (the caller then parses it line by
+% line, with its errors)
+data = [];
+ok = false;
+hasjd = true;
+s = P.s;
+n = length(s);
+opt = P.opt;
+L = find(~P.blank);
+if (isempty(L) || any(P.dashes) || any(P.dots) || s(P.b(L(1))) == '%')
+    return                              % (markers, directives: the documents' rules)
+end
+ce = P.ce(L);
+st = P.st(L);
+p = P.b(L);
+nl = numel(L);
+isb = (s == 32 | s == 9);
+k = [find(~isb), n + 1];
+nbp = k(cumsum([true, ~isb]));          % the first non-blank at or after each position
+clear k;
+SQ = char(39);                          % (a single quote)
+
+% "- " list markers, any number on a line: one node each
+cap = 2 * nl + 16;
+nline = zeros(1, cap);                  % each node's line (in L), column and kind (1 item, 2 entry)
+ncol = nline;
+nkind = nline;
+nn = 0;
+act = 1:nl;
+while (~isempty(act))
+    q = p(act);
+    e = ce(act);
+    nxt = s(min(q + 1, n));
+    isd = s(q) == '-' & (q == e | ((nxt == 32 | nxt == 9) & q < e));
+    act = act(isd);
+    if (isempty(act))
+        break
+    end
+    m = numel(act);
+    nline(nn + 1:nn + m) = act;
+    ncol(nn + 1:nn + m) = p(act) - st(act);
+    nkind(nn + 1:nn + m) = 1;
+    nn = nn + m;
+    q = p(act) + 1;
+    in = q <= ce(act);
+    q(in) = nbp(q(in));
+    q(~in) = ce(act(~in)) + 1;          % (an item with nothing after it)
+    p(act) = q;
+end
+hasdash = false(1, nl);
+hasdash(nline(1:nn)) = true;
+
+% what follows: a key (a ':' then a blank or the line's end) or a value
+rest = find(p <= ce);
+c1 = s(p(rest));
+if (any(c1 == '&' | c1 == '!' | c1 == '?' | c1 == '|' | c1 == '>' | c1 == '*'))
+    return                              % (properties, complex keys, block scalars, aliases)
+end
+iscol = (s == ':');
+j = find(iscol);
+j = j(j < n);
+iscol(j(~(s(j + 1) == 32 | s(j + 1) == 9))) = false;
+lineend = false(1, n);
+lineend(ce) = true;
+iscol(s == ':' & lineend) = true;       % (or at the content's end)
+k = [find(iscol), n + 2];
+nc = k(cumsum([true, iscol]));          % the first such ':' at or after each position
+clear iscol lineend k j;
+kcol = zeros(1, nl);                    % each line's key colon
+plainc = ~(c1 == '"' | c1 == SQ | c1 == '[' | c1 == '{');
+r = rest(plainc);
+kc = nc(p(r));
+kcol(r(kc <= ce(r))) = kc(kc <= ce(r));
+keytext = cell(1, nl);
+r = rest(c1 == '"' | c1 == SQ);         % (a quoted start: a quoted key, or a quoted value)
+for i = r
+    kk = yaml_key_colon(P, L(i), p(i));
+    if (kk > 0)
+        kcol(i) = kk;
+        keytext{i} = yaml_key_text(P, L(i), p(i), kk - 1);
+    end
+end
+haskey = kcol > 0;
+if (any(~haskey & ~hasdash))
+    return                              % (a line that continues a scalar, or a lone scalar)
+end
+% the entries: one node each, at their key's column
+ke = find(haskey);
+m = numel(ke);
+nline(nn + 1:nn + m) = ke;
+ncol(nn + 1:nn + m) = p(ke) - st(ke);
+nkind(nn + 1:nn + m) = 2;
+nn = nn + m;
+% the inline values: after "key: ", or an item's (no key) at p
+va = zeros(1, nl);
+q = kcol(ke) + 1;
+in = q <= ce(ke);
+q(in) = nbp(q(in));
+q(~in) = ce(ke(~in)) + 1;
+va(ke) = q;
+r = rest(~haskey(rest));
+va(r) = p(r);
+hasv = va > 0 & va <= ce;
+c = s(va(hasv));
+if (any(c == '&' | c == '!' | c == '|' | c == '>' | c == '*' | c == '?'))
+    return                              % (properties, block scalars, aliases after "key: ")
+end
+
+% the nodes in order (line, then column), each with its kind, an inline value or not
+nline = nline(1:nn);
+ncol = ncol(1:nn);
+nkind = nkind(1:nn);
+[~, o] = sort(nline * (max(ncol) + 2) + ncol);
+nline = nline(o);
+ncol = ncol(o);
+nkind = nkind(o);
+% the last node of a line holds the line's inline value
+lastnode = [nline(1:end - 1) ~= nline(2:end), true];
+ninl = false(1, nn);
+ninl(lastnode) = hasv(nline(lastnode));
+% parents: the last node before with a smaller indentation (a list's items half a step deeper:
+% "key:" then "- a" at the key's column is the key's list)
+eff = 2 * ncol + (nkind == 1);
+par = zeros(1, nn);
+for x = unique(eff)
+    j = find(eff == x);
+    li = lastidx_(eff < x);
+    j1 = j(j > 1);
+    par(j1) = li(j1 - 1);
+end
+% the rules: an inline value has no children; a container's children are all items or all
+% entries, at one indentation
+haschild = false(1, nn);
+haschild(par(par > 0)) = true;
+if (any(haschild & ninl))
+    return
+end
+[ps, o2] = sort(par);                   % (stable: the children in order)
+ks = nkind(o2);
+es = eff(o2);
+grp = [true, ps(2:end) ~= ps(1:end - 1)];
+gi = cumsum(grp);
+fk = ks(grp);
+fe = es(grp);
+if (any(ks ~= fk(gi)) || any(es ~= fe(gi)))
+    return
+end
+
+% the keys: their text (plain: up to the colon, less trailing blanks), and as field names
+kn = find(nkind == 2);
+kl = nline(kn);
+kt = cell(1, numel(kn));
+qk = ~cellfun('isempty', keytext(kl));
+kt(qk) = keytext(kl(qk));
+pk = find(~qk);
+if (~isempty(pk))
+    a = p(kl(pk));
+    e = kcol(kl(pk)) - 1;
+    e = lastnb_(isb, a, e);
+    kt(pk) = spans_(s, a, e);
+end
+if (any(strcmp(kt, '<<')))
+    return                              % (merges)
+end
+fn = kt;
+klen = cellfun('length', kt);
+fn(klen == 0) = {'x0x0_'};
+hasjd = false;
+if (~isempty(kt))
+    kb = [kt{:}];
+    cb = cumsum([0, ~((kb >= 'a' & kb <= 'z') | (kb >= 'A' & kb <= 'Z') | (kb >= '0' & kb <= '9') | kb == '_')]);
+    ks0 = [0, cumsum(klen)];
+    f1 = zeros(1, numel(kt));
+    f1(klen > 0) = double(kb(ks0([klen > 0, false]) + 1));
+    first = (f1 >= 97 & f1 <= 122) | (f1 >= 65 & f1 <= 90) | (f1 == 95 & P.isoctave);
+    plain = (cb(ks0(2:end) + 1) - cb(ks0(1:end - 1) + 1)) == 0 & first & klen <= 63;
+    bad = ~plain & klen > 0;
+    if (any(bad))
+        [u, ~, g] = unique(kt(bad));
+        u = cellfun(@(x) encodevarname(x, opt), u, 'UniformOutput', false);
+        if (any(cellfun('length', u) > 63))
+            return                      % (a name too long for a field: as the parser fails)
+        end
+        fn(bad) = u(g);
+    end
+    m = find(klen > 2 & (f1 == 95 | f1 == 120));
+    hasjd = any(~cellfun('isempty', regexp(kt(m), '^(?:x0x5F|x)?_[A-Za-z]\w*_$', 'once')));
+end
+
+% the inline values
+vi = find(ninl);
+vl = nline(vi);
+a = va(vl);
+e = ce(vl);
+V = cell(1, nn);
+c = s(a);
+qd = (c == '"' | c == SQ);
+fl = (c == '[' | c == '{');
+pl = ~qd & ~fl;
+% quoted: one line, nothing to unescape: the text inside the quotes
+if (any(qd))
+    j = find(qd);
+    simple = s(e(j)) == c(j) & e(j) > a(j);
+    j1 = j(simple);
+    if (~isempty(j1))
+        % (no quote, and no backslash in a double-quoted one, inside)
+        nq = innercount_(a(j1) + 1, e(j1) - 1, (s == '"') | (s == '\'), (s == SQ));
+        dq = c(j1) == '"';
+        okq = (dq & nq(1, :) == 0) | (~dq & nq(2, :) == 0);
+        j2 = j1(okq);
+        V(vi(j2)) = spans_(s, a(j2) + 1, e(j2) - 1);
+        j = setdiff(j, j2);
+    end
+    for i = j
+        line = L(vl(i));
+        t = s(a(i):P.e(line));
+        if (yaml_close_quote(t, 1, length(t)) == 0)
+            return                      % (it goes on to the next line)
+        end
+        [v, at] = yaml_quoted(P, t, 1, line);
+        at = yaml_skip_ws(t, at);
+        if (at <= length(t) && t(at) ~= '#')
+            return
+        end
+        V{vi(i)} = v;
+    end
+end
+% flow collections that close on their line: lists of numbers at once, the others one by one
+if (any(fl))
+    j = find(fl);
+    T = spans_(s, a(j), e(j));
+    for i = 1:numel(T)
+        if (~yaml_balanced(T{i}))
+            return                      % (it goes on to the next lines)
+        end
+    end
+    isnum = false(1, numel(j));
+    if (opt.fastarrayparser)
+        d = double(s);
+        notnum = ~P.flownum(min(d, 255) + 1) | d >= 256 | s == '[';
+        cnt = innercount_(a(j) + 1, e(j) - 1, notnum, s == ',');
+        clear d notnum;
+        isnum = c(j) == '[' & s(e(j)) == ']' & (e(j) - a(j)) > 1 & cnt(1, :) == 0;
+        if (any(isnum))
+            jn = find(isnum);
+            [vals, okn] = numlists_(T(jn), cnt(2, jn) + 1);
+            if (okn)
+                V(vi(j(jn))) = vals;
+            else
+                isnum(:) = false;
+            end
+        end
+    end
+    for i = find(~isnum)
+        t = T{i};
+        line = L(vl(j(i)));
+        v = [];
+        okv = false;
+        if (opt.fastarrayparser && t(1) == '[' && t(end) == ']' && length(t) > 2 && yaml_all_in(t, P.flownum))
+            [v, okv] = yaml_fast_numeric(t(2:end - 1));
+        end
+        if (~okv)
+            [v, at] = yaml_flow(P, t, 1, line);
+            at = yaml_skip_ws(t, at);
+            if (at <= length(t))
+                return
+            end
+            if (~hasjd && hasjdname_(v))
+                hasjd = true;
+            end
+        end
+        V{vi(j(i))} = v;
+    end
+end
+% plain scalars: null, booleans, .inf/.nan and numbers by their text, all at once
+if (any(pl))
+    j = find(pl);
+    T = spans_(s, a(j), e(j));
+    V(vi(j)) = resolveall_(T, P.numchars);
+end
+
+% the containers, innermost first: a node's value is its inline value, or its children's
+% list or mapping, or [] (nothing below it)
+nch = accumarray(reshape(par + 1, [], 1), 1, [nn + 1, 1])';
+ch0 = [0, cumsum(nch(1:end - 1))];      % each parent's children: o2(ch0(p+1)+1 : ...+nch(p+1))
+fnn = cell(1, nn);
+fnn(kn) = fn;
+for x = [fliplr(find(haschild)), 0]
+    cc = o2(ch0(x + 1) + 1:ch0(x + 1) + nch(x + 1));
+    if (isempty(cc))
+        continue
+    end
+    vals = cell(1, numel(cc));          % (a new cell, not V(cc): in Octave a cell indexed out
+    vals(:) = V(cc);                    % of V and stored back into it makes each store copy V)
+    if (nkind(cc(1)) == 1)
+        v = yaml_list(vals, opt);
+    else
+        try
+            v = cell2struct(vals, fnn(cc), 2);
+        catch
+            v = struct();
+            for i = 1:numel(cc)
+                v.(fnn{cc(i)}) = vals{i};
+            end
+        end
+    end
+    if (x == 0)
+        data = v;
+    else
+        V{x} = v;
+    end
+end
+ok = true;
+
+%% =========================================================================
+function c = spans_(s, a, e)
+% the texts s(a(k):e(k)), split from one gather
+len = e - a + 1;
+len(len < 0) = 0;
+if (isempty(a))
+    c = cell(1, 0);
+    return
+end
+mk = zeros(1, length(s) + 1, 'int8');   % (the spans do not overlap)
+mk(a) = mk(a) + 1;
+mk(a + len) = mk(a + len) - 1;
+mk = cumsum(mk(1:length(s))) > 0;
+c = mat2cell(s(mk), 1, len);
+
+%% =========================================================================
+function e = lastnb_(isb, a, e)
+% each span's end moved back over its trailing blanks (not before its start - 1)
+for k = find(e >= a & isb(max(e, 1)))
+    while (e(k) >= a(k) && isb(e(k)))
+        e(k) = e(k) - 1;
+    end
+end
+
+%% =========================================================================
+function nq = innercount_(a, e, m1, m2)
+% how many positions of each span a(k):e(k) are in masks m1 and m2 (2-by-n)
+nq = zeros(2, numel(a));
+ok = e >= a;
+c = cumsum([0, m1]);
+nq(1, ok) = c(e(ok) + 1) - c(a(ok));
+c = cumsum([0, m2]);
+nq(2, ok) = c(e(ok) + 1) - c(a(ok));
+
+%% =========================================================================
+function [vals, ok] = numlists_(T, cnt)
+% flow lists of numbers ("[1, 2.5, -3]", cnt values each) read by one sscanf, as
+% yaml_fast_parse_1d_numeric reads each (blanks dropped, every character read); ok is false if
+% any one is not that
+vals = {};
+ok = false;
+t = [T{:}];
+t(t == ' ') = '';
+t = strrep(t, '][', ',');
+t = t(2:end - 1);
+[nums, count, errmsg, nextidx] = sscanf(t, '%f,', [1, inf]); %#ok<ASGLU>
+if (nextidx <= length(t) || count ~= sum(cnt))
+    return
+end
+vals = mat2cell(nums, 1, cnt);
+ok = true;
+
+%% =========================================================================
+function V = resolveall_(T, numchars)
+% yaml_resolve of each text, the common cases at once
+V = T;
+len = cellfun('length', T);
+nt = numel(T);
+f = zeros(1, nt);
+nz = len > 0;
+f(nz) = cellfun(@(x) double(x(1)), T(nz));
+done = ~nz;
+V(~nz) = {[]};
+% the words
+w = find(len <= 5 & nz);
+if (~isempty(w))
+    lw = lower(T(w));
+    isnull = strcmp(lw, '~') | strcmp(lw, 'null');
+    ist = ismember(lw, {'true', 'yes', 'on'});
+    isf = ismember(lw, {'false', 'no', 'off'});
+    ispi = ismember(lw, {'.inf', '+.inf'});
+    isni = strcmp(lw, '-.inf');
+    isnan_ = strcmp(lw, '.nan');
+    V(w(isnull)) = {[]};
+    V(w(ist)) = {true};
+    V(w(isf)) = {false};
+    V(w(ispi)) = {Inf};
+    V(w(isni)) = {-Inf};
+    V(w(isnan_)) = {NaN};
+    done(w(isnull | ist | isf | ispi | isni | isnan_)) = true;
+end
+% the numbers: text of number characters that str2double reads (finite, real)
+cand = find(~done & ((f >= 48 & f <= 57) | f == 45 | f == 43 | f == 46));
+if (~isempty(cand))
+    g = double([T{cand}]);
+    gb = cumsum([0, ~numchars(min(g, 255) + 1) | g >= 256]);
+    gs = [0, cumsum(len(cand))];
+    allnum = (gb(gs(2:end) + 1) - gb(gs(1:end - 1) + 1)) == 0;
+    j = cand(allnum);
+    if (~isempty(j))
+        x = str2double(T(j));
+        good = ~isnan(x) & imag(x) == 0 & ~isinf(x);
+        V(j(good)) = num2cell(real(x(good)));
+        done(j(good)) = true;
+    end
+    % hex and octal: one by one
+    for i = cand(~done(cand) & len(cand) > 2 & f(cand) == 48)
+        V{i} = yaml_resolve(T{i}, numchars);
+    end
+end
+
+%% =========================================================================
+function tf = hasjdname_(v)
+% whether a value holds a member named like a JData annotation (_Name_, x0x5F_Name_)
+tf = false;
+if (isstruct(v))
+    f = fieldnames(v);
+    if (any(~cellfun('isempty', regexp(f, '^(?:x0x5F|x)?_[A-Za-z]\w*_$', 'once'))))
+        tf = true;
+        return
+    end
+    c = struct2cell(v);
+    for i = 1:numel(c)
+        if (~isnumeric(c{i}) && ~ischar(c{i}) && ~islogical(c{i}) && hasjdname_(c{i}))
+            tf = true;
+            return
+        end
+    end
+elseif (iscell(v))
+    for i = 1:numel(v)
+        if (~isnumeric(v{i}) && ~ischar(v{i}) && ~islogical(v{i}) && hasjdname_(v{i}))
+            tf = true;
+            return
+        end
     end
 end
