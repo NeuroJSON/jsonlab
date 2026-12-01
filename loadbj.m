@@ -1453,6 +1453,28 @@ vsz(double('LMD')) = 8;
 % Octave's interpreter; MATLAB's compiled loop is faster without these whole-buffer passes
 vn = zeros(1, 0, 'int32');
 pn = vn;
+if (runs && n > 2^20)
+    % not when typed arrays ([$T#n, a payload the loop steps over at once) fill most of the
+    % buffer: their bytes need no tables (a compressed array, a large numeric array)
+    j = strfind(s, '[$');
+    j = j(j + 5 <= n);
+    j = j(s(j + 3) == '#');
+    if (~isempty(j))
+        ls = isz(min(max(double(s(j + 4)), 1), 256));
+        es = vsz(min(max(double(s(j + 2)), 1), 256));
+        j = j(ls > 0 & es > 0);
+        es = es(ls > 0 & es > 0);
+        ls = ls(ls > 0);
+        cnt = zeros(size(j));
+        w = 1;
+        for b = 1:8                     % the counts: little-endian, 1 to 8 bytes
+            k = ls >= b & j + 4 + b <= n;
+            cnt(k) = cnt(k) + double(s(j(k) + 4 + b)) * w;
+            w = w * 256;
+        end
+        runs = sum(cnt .* es) < n / 2;
+    end
+end
 if (runs)
     % (in blocks of 1 MiB: the temporaries stay small)
     vn = zeros(1, n + 1, 'int32');
@@ -1734,13 +1756,26 @@ isk = (tm == 1);
 j = find(isk | tm == 83 | tm == 72);
 if (~isempty(j))
     L = tlen(j);
-    mk = zeros(1, n + 1, 'int8');       % (1 byte a byte: the spans do not overlap)
-    mk(tpos(j)) = 1;
-    e = tpos(j) + L;
-    mk(e) = mk(e) - 1;
-    mk = cumsum(mk(1:n)) > 0;
-    g = in(mk);
-    clear mk;
+    if (sum(L) > n / 8)
+        mk = zeros(1, n + 1, 'int8');   % (1 byte a byte: the spans do not overlap)
+        mk(tpos(j)) = 1;
+        e = tpos(j) + L;
+        mk(e) = mk(e) - 1;
+        mk = cumsum(mk(1:n)) > 0;
+        g = in(mk);
+        clear mk;
+    else
+        % few string bytes in a large buffer (a big payload): their positions, run by run
+        nz = L > 0;
+        Lz = L(nz);
+        P = tpos(j(nz));
+        g = in([]);
+        if (~isempty(P))
+            d = ones(1, sum(Lz));
+            d([1, cumsum(Lz(1:end - 1)) + 1]) = [P(1), P(2:end) - (P(1:end - 1) + Lz(1:end - 1) - 1)];
+            g = in(cumsum(d));
+        end
+    end
     if (opt.utf8_)
         % the strings with bytes above 127, from the gathered bytes' positions
         nz = find(g > 127);
