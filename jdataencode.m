@@ -501,7 +501,7 @@ if (~isempty(zipmethod) && numel(item) > minsize)
     else
         compfun = str2func([zipmethod 'encode']);
     end
-    islabelac = strcmpi(zipmethod, 'labelac');   % (labels: the shape goes with the bytes)
+    islabelac = any(strcmpi(zipmethod, {'labelac', 'slabelac'}));   % (labels: the shape goes with the bytes)
     newitem.(opt.N_ArrayZipType) = lower(zipmethod);
     chunkspec = opt.arraychunks;
     if (ischar(chunkspec) || isa(chunkspec, 'string'))

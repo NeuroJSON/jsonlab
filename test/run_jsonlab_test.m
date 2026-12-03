@@ -43,8 +43,9 @@ function run_jsonlab_test(tests)
 %         'jdictcorner': test jdict corner cases and edge conditions
 %         'msgpack': test loadmsgpack/savemsgpack (values, layout, PackedArray, the
 %                   0xc1 typed N-D arrays and containers of unknown length)
-%         'labelac': test the labelac codec for label arrays (labelacencode/labelacdecode,
-%                   and Compression 'labelac' in savebj/savejson/savemsgpack/jdataencode)
+%         'labelac': test the labelac and slabelac codecs for label arrays (labelacencode,
+%                   labelacdecode, slabelacencode, slabelacdecode, and Compression 'labelac'
+%                   and 'slabelac' in savebj/savejson/savemsgpack/jdataencode)
 %
 % license:
 %     BSD or GPL version 3, see LICENSE_{BSD,GPLv3}.txt files for details
@@ -5751,5 +5752,20 @@ if (ismember('labelac', tests))
     enc = jdataencode(struct('seg', seg), opt{:}, 'ArrayChunks', [16 16 16], 'Base64', 0, 'FormatVersion', 4);
     dec = jdatadecode(enc);
     test_jsonlab('labelac jdataencode tiles', @savejson, iscell(enc.seg.(encodevarname('_ArrayZipData_'))) && isequal(dec.seg, seg), '[true]', 'compact', 1);
-    clear mask z x y zz seg data same opt enc dec;
+
+    % slabelac (labelac's version 2): jdai's stream for a 4x8x8 array (row-major) with
+    % single-label blocks of 0 and of 1, a row of mixed blocks and one element of 2
+    [x, y, zz] = ndgrid(0:7, 0:7, 0:3);
+    s = permute(uint8(x >= 4 & y >= 2) + 2 * uint8(zz == 3 & x == 0 & y == 0), [3 2 1]);
+    z = slabelacencode(s);
+    test_jsonlab('slabelac known stream', @savejson, double(z), '[2,1,8,8,128,2,3,0,1,2,2,1,170,255,174,46,18,5,192,118,133,178]', 'compact', 1);
+    test_jsonlab('slabelac decode', @savejson, isequal(slabelacdecode(z), reshape(permute(s, [3 2 1]), 1, [])), '[true]', 'compact', 1);
+    opt = {'Compression', 'slabelac', 'CompressArraySize', 0};
+    test_jsonlab('slabelac savebj/loadbj', @savejson, same(loadbj(savebj('', data, opt{:}))), '[true]', 'compact', 1);
+    test_jsonlab('slabelac savejson/loadjson', @savejson, same(loadjson(savejson('', data, opt{:}))), '[true]', 'compact', 1);
+    test_jsonlab('slabelac savemsgpack/loadmsgpack', @savejson, same(loadmsgpack(uint8(savemsgpack('', data, opt{:})))), '[true]', 'compact', 1);
+    enc = jdataencode(struct('seg', seg), opt{:}, 'ArrayChunks', [16 16 16], 'Base64', 0, 'FormatVersion', 4);
+    dec = jdatadecode(enc);
+    test_jsonlab('slabelac jdataencode tiles', @savejson, iscell(enc.seg.(encodevarname('_ArrayZipData_'))) && isequal(dec.seg, seg), '[true]', 'compact', 1);
+    clear mask z x y zz s seg data same opt enc dec;
 end

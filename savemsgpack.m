@@ -423,9 +423,9 @@ if (islogical(x))
 else
     data = permute(x, ndims(x):-1:1);
 end
-if (strcmp(o.zipname, 'labelac'))
+if (ismember(o.zipname, {'labelac', 'slabelac'}))
     % labels: the element size and the two fastest dimensions (data is row-major now)
-    z = labelacencode(typecast(data(:)', 'uint8'), numel(typecast(cast(0, class(data)), 'uint8')), size(data, 1), size(data, 2));
+    z = o.zipfun(typecast(data(:)', 'uint8'), numel(typecast(cast(0, class(data)), 'uint8')), size(data, 1), size(data, 2));
 else
     z = o.zipfun(typecast(data(:)', 'uint8'));
 end

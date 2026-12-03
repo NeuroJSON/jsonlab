@@ -78,7 +78,7 @@ function output = savejson(rootname, obj, varargin)
 %                         path and handles the options, else this file's
 %                         code; 'mex' requires jdai; 'm' never uses it
 %           Compact [0|1]: 1- out compact JSON format (remove all newlines and tabs)
-%           Compression  'zlib', 'gzip', 'lzma', 'lzip', 'lz4', 'lz4hc', 'zstd' or 'labelac'
+%           Compression  'zlib', 'gzip', 'lzma', 'lzip', 'lz4', 'lz4hc', 'zstd', 'labelac' or 'slabelac'
 %                         (label arrays: segmentations, masks; experimental): specify array
 %                         compression method. The
 %                         data compression only applicable to numerical arrays
@@ -233,7 +233,7 @@ end
 
 dozip = opt.compression;
 if (~isempty(dozip))
-    if (~ismember(dozip, {'zlib', 'gzip', 'lzma', 'lzip', 'lz4', 'lz4hc', 'zstd', 'labelac'}) && isempty(regexp(dozip, '^blosc2', 'once')))
+    if (~ismember(dozip, {'zlib', 'gzip', 'lzma', 'lzip', 'lz4', 'lz4hc', 'zstd', 'labelac', 'slabelac'}) && isempty(regexp(dozip, '^blosc2', 'once')))
         error('compression method "%s" is not supported', dozip);
     end
 end
@@ -1124,7 +1124,7 @@ else
         else
             compfun = str2func([dozip 'encode']);
         end
-        if (strcmp(dozip, 'labelac'))
+        if (ismember(dozip, {'labelac', 'slabelac'}))
             % labels: the element size and the two fastest dimensions (item is row-major now)
             encodeparam = {length(typecast(fulldata(1), 'uint8')), size(item, 1) * isreal(item) + numel(item) * ~isreal(item), size(item, 2) * isreal(item) + ~isreal(item)};
         end
