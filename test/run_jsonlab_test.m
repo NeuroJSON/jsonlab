@@ -78,7 +78,7 @@ if (ismember('js', tests))
     test_jsonlab('nan', @savejson, nan, '["_NaN_"]');
     test_jsonlab('inf', @savejson, inf, '["_Inf_"]');
     test_jsonlab('-inf', @savejson, -inf, '["-_Inf_"]');
-    test_jsonlab('large integer', @savejson, uint64(2^64), '[18446744073709551616]');
+    test_jsonlab('large integer', @savejson, uint64(2^64), '[18446744073709551615]');
     test_jsonlab('large negative integer', @savejson, int64(-2^63), '[-9223372036854775808]');
     test_jsonlab('boolean as 01', @savejson, [true, false], '[1,0]', 'compact', 1);
     test_jsonlab('empty array', @savejson, [], '[]');
@@ -332,10 +332,10 @@ if (ismember('bj', tests))
     test_jsonlab('nested lists of mixed types', @savejson, loadbj(['[[U' char(1) 'D' char([0 0 0 0 0 0 248 63]) '][U' char(3) 'U' char(4) ']]']), '[[1,1.5],[3,4]]', 'compact', 1);
     test_jsonlab('a char in a list is not joined as a number', @savejson, loadbj(['[[U' char(1) 'C' 'x][U' char(2) 'C' 'y]]']), '[[1,"x"],[2,"y"]]', 'compact', 1);
 
-    test_jsonlab('single byte', @savebj, loadbj(['B' char(65)]), 'C<65>', 'debug', 1);
-    test_jsonlab('byte 1D vector', @savebj, loadbj(['[$B#U' char([3 61 62 65])]), 'SU<3>=>A', 'debug', 1);
-    test_jsonlab('optimized byte 1D vector', @savebj, loadbj(['[$B#[$U#U' char([1 4 61 62 65 66])]), 'SU<4>=>AB', 'debug', 1);
-    test_jsonlab('object with byte key', @savebj, loadbj(['{' 'i' char(3) 'lat' 'B' char(0) 'i' char(4) 'long' 'U' char(2) 'i' char(3) 'alt' 'B' char(210) '}']), '{U<3>latC<0>U<4>longU<2>U<3>altC<210>}', 'debug', 1);
+    test_jsonlab('single byte', @savebj, loadbj(['B' char(65)]), 'U<65>', 'debug', 1);
+    test_jsonlab('byte 1D vector', @savebj, loadbj(['[$B#U' char([3 61 62 65])]), '[$U#U<3><61><62><65>', 'debug', 1);
+    test_jsonlab('optimized byte 1D vector', @savebj, loadbj(['[$B#[$U#U' char([1 4 61 62 65 66])]), '[$U#U<4><61><62><65><66>', 'debug', 1);
+    test_jsonlab('object with byte key', @savebj, loadbj(['{' 'i' char(3) 'lat' 'B' char(0) 'i' char(4) 'long' 'U' char(2) 'i' char(3) 'alt' 'B' char(210) '}']), '{U<3>latU<0>U<4>longU<2>U<3>altU<210>}', 'debug', 1);
     test_jsonlab('optimized object with byte key', @savebj, loadbj(['{$C#U' char(3) 'i' char(3) 'lat' char(10) 'i' char(4) 'long' char(9) 'i' char(3) 'alt' char(240)]), '{U<3>latC<10>U<4>longC<9>U<3>altC<240>}', 'debug', 1);
 
     if (exist('OCTAVE_VERSION', 'builtin') ~= 0)
@@ -5597,7 +5597,45 @@ if (ismember('specfix', tests))
         test_jsonlab(['jsave usemmap ' ext{1} ' loads back'], @savejson, ok, '[true]', 'compact', 1);
     end
 
-    clear zip sp cx e z v lg x st js mm names ok bsl u8 bj mmv_a mmv_b ext fn;
+    % 64-bit integers are written exactly (not through a double)
+    u = [intmax('uint64'), intmax('uint64') - 1, uint64(intmax('int64')) + 1, uint64(1)];
+    x = loadbj(savebj('', u));
+    test_jsonlab('savebj keeps uint64 beyond 2^63 (marker M)', @savejson, isa(x, 'uint64') && isequal(x, u), '[true]', 'compact', 1);
+    test_jsonlab('savebj keeps a uint64 scalar beyond 2^63', @savejson, loadbj(savebj('', u(2))) == u(2), '[true]', 'compact', 1);
+    test_jsonlab('savejson prints uint64 beyond 2^63 exactly', @savejson, u, ...
+                 '[18446744073709551615,18446744073709551614,9223372036854775808,1]', 'compact', 1);
+    test_jsonlab('savejson prints int64 beyond 2^53 exactly', @savejson, [intmin('int64'), int64(2)^60 + 1], ...
+                 '[-9223372036854775808,1152921504606846977]', 'compact', 1);
+
+    % _ArrayShape_ symmetric triangles, a zero matrix without _ArrayData_, _ArrayZipEndian_
+    x = loadjson('{"_ArrayType_":"double","_ArraySize_":[3,3],"_ArrayShape_":"uppersymm","_ArrayData_":[1,2,3,4,5,6]}');
+    test_jsonlab('uppersymm mirrors the upper triangle', @savejson, isequal(x, [1 2 3; 2 4 5; 3 5 6]), '[true]', 'compact', 1);
+    x = loadjson('{"_ArrayType_":"double","_ArraySize_":[3,3],"_ArrayShape_":"lowersymm","_ArrayData_":[1,2,3,4,5,6]}');
+    test_jsonlab('lowersymm mirrors the lower triangle', @savejson, isequal(x, [1 2 4; 2 3 5; 4 5 6]), '[true]', 'compact', 1);
+    a = [4 1 2; 1 5 3; 2 3 6];
+    test_jsonlab('a symmetric matrix round trip (lowersymm)', @savejson, ...
+                 isequal(loadjson(savejson('', a, 'usearrayshape', 1)), a), '[true]', 'compact', 1);
+    x = loadjson('{"_ArrayType_":"int16","_ArraySize_":[2,3],"_ArrayShape_":"zero"}');
+    test_jsonlab('a zero matrix without _ArrayData_', @savejson, isa(x, 'int16') && isequal(x, zeros(2, 3)), '[true]', 'compact', 1);
+    z = base64encode(zlibencode(typecast(swapbytes([1.5 -2]), 'uint8')));
+    x = loadjson(['{"_ArrayType_":"double","_ArraySize_":[1,2],"_ArrayZipType_":"zlib","_ArrayZipSize_":[1,2],' ...
+                  '"_ArrayZipEndian_":"big","_ArrayZipData_":"' char(z) '"}']);
+    test_jsonlab('_ArrayZipEndian_ big', @savejson, isequal(x, [1.5 -2]), '[true]', 'compact', 1);
+
+    % loadbj: half (h), byte (B), typed objects, empty counted containers, extensions
+    x = loadbj(['[$h#U' char([3 0 60 0 193 0 124])]);
+    test_jsonlab('loadbj half-precision values', @savejson, isfloat(x) && isequal(double(x), [1 -2.5 Inf]), '[true]', 'compact', 1);
+    x = loadbj(['[$B#U' char([3 0 127 255])]);
+    test_jsonlab('loadbj [$B is bytes', @savejson, isa(x, 'uint8') && isequal(x, uint8([0 127 255])), '[true]', 'compact', 1);
+    x = loadbj(['{$U#U' char(2) 'U' char(1) 'a' char(5) 'U' char(1) 'b' char(250)]);
+    test_jsonlab('loadbj typed object', @savejson, x, '{"a":5,"b":250}', 'compact', 1);
+    x = loadbj(['{U' char(1) 'a' '{#U' char(0) 'U' char(1) 'b' '[#U' char(0) 'U' char(1) 'c' 'U' char(5) '}']);
+    test_jsonlab('loadbj empty counted object and array', @savejson, isempty(x.a) && isempty(x.b) && x.c == 5, '[true]', 'compact', 1);
+    bj = ['E' 'u' char([44 1]) 'U' char([3 1 2 3])];
+    test_jsonlab('loadbj/savebj unknown extension keeps its type id', @savejson, isequal(double(savebj('', loadbj(bj))), double(bj)), '[true]', 'compact', 1);
+    x = loadbj(['E' 'U' char(8) 'U' char(8) char(typecast(single([1.5 -2]), 'uint8'))]);
+    test_jsonlab('loadbj complex64 is single', @savejson, isa(x, 'single') && x == complex(single(1.5), single(-2)), '[true]', 'compact', 1);
+    clear zip sp cx e z v lg x st js mm names ok bsl u8 bj mmv_a mmv_b ext fn u a;
 end
 
 if (ismember('msgpack', tests))

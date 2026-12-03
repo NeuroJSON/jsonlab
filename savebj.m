@@ -1552,6 +1552,8 @@ if (isa(mat, 'integer') || isinteger(mat) || (~opt.keeptype && isfloat(mat) && a
             if (numel(mat) == 1)
                 opt.inttype_ = idx;
             end
+        elseif (isinteger(mat))
+            type = inttype_(min(mat(:)), max(mat(:)), opt);
         elseif (~any(mat < 0))
             cid = opt.IType_;
             type = Imarker(end);
@@ -1701,10 +1703,9 @@ if (Imarker(1) ~= 'U')
     end
 end
 
-numval = double(num);
 for i = 1:length(cid)
-    casted = cast(numval, cid{i});
-    if (double(casted) == numval)
+    casted = cast(num, cid{i});         % (integer classes cast exactly, saturating: a round trip
+    if (cast(casted, class(num)) == num) % tells; a double can not hold integers over 2^53)
         if (doswap)
             casted = swapbytes(casted);
         end
@@ -1720,6 +1721,19 @@ end
 val = S_(sprintf('%.0f', num), opt);
 if (Imarker(1) == 'U')
     val(1) = 'H';
+end
+
+%% -------------------------------------------------------------------------
+function type = inttype_(mn, mx, opt)
+% the marker of the first integer type of opt.IType_ to hold all integers from mn to mx (of an
+% integer class) exactly: a round trip tells, as integer classes cast to each other exactly
+cid = opt.IType_;
+type = opt.IM_(end);
+for i = 1:length(cid)
+    if (cast(cast(mn, cid{i}), class(mn)) == mn && cast(cast(mx, cid{i}), class(mx)) == mx)
+        type = opt.IM_(i);
+        return
+    end
 end
 
 %% -------------------------------------------------------------------------

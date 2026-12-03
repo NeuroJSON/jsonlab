@@ -184,6 +184,7 @@ else
     opt.typestr_ = {'int8', 'uint8', 'int16', 'uint16', 'int32', 'uint32', 'int64', 'uint64', 'uint16', 'single', 'double'};
 end
 opt.bytelen_ = bytelen;
+opt.halfbits_ = ~exist('half', 'builtin');  % (no half class: 'h' is read as uint16 bits, then decoded)
 
 objid = jsonopt('ObjectID', 0, opt);
 maxobjid = max(objid);
@@ -367,8 +368,11 @@ if (count >= 0 && ~isempty(type))
                     [data{i}, pos] = parse_value(pos, type, opt);
                 end
                 adv = pos - adv;
-            case {'C', 'B'}
+            case 'C'
                 data = inputstr(pos:pos + count - 1);
+                adv = count;
+            case 'B'
+                data = uint8(inputstr(pos:pos + count - 1));   % (bytes, not characters)
                 adv = count;
             case {'T', 'F', 'N'}
                 error_pos(sprintf('For security reasons, optimized type %c is disabled at position %%d', type), opt, pos);
@@ -383,6 +387,9 @@ datastr = inputstr(pos:pos + len * count - 1);
 newdata = uint8(datastr);
 newdata = swapbytes_array(newdata, len, count, opt.flipendian_);
 data = typecast(newdata, cid);
+if (type == 'h' && opt.halfbits_)
+    data = halfvalue_(data);
+end
 adv = double(len * count);
 
 %% -------------------------------------------------------------------------
@@ -475,7 +482,7 @@ if ~isempty(type)
 end
 
 itemarrays = (cc == '[');  % the items are arrays themselves
-if cc ~= ']'
+if cc ~= ']' && count ~= 0
     while 1
         if needmmap
             opt.jsonpath_ = [origpath sprintf('[%d]', length(object))];
@@ -582,6 +589,9 @@ if type == 'C' || type == 'B'
         str = '';
     else
         str = inputstr(pos);
+        if (type == 'B')
+            str = uint8(str);           % (a byte, not a character)
+        end
         pos = pos + 1;
     end
     return
@@ -662,6 +672,9 @@ if opt.flipendian_ && len > 1
     newdata = newdata(len:-1:1);
 end
 num = typecast(newdata, cid);
+if (typecode == 'h' && opt.halfbits_)
+    num = halfvalue_(num);
+end
 pos = pos + len;
 
 %% -------------------------------------------------------------------------
@@ -905,7 +918,7 @@ if cc == '#'
     end
 end
 
-if cc ~= '}'
+if cc ~= '}' && count ~= 0
     num = 0;
     while 1
         if opt.nameisstring
@@ -927,7 +940,14 @@ if cc ~= '}'
             [~, vpos] = skip_markers(pos, opt);   % the value's first significant byte
             mmap{end + 1} = {opt.jsonpath_, vpos};
             p0 = pos;
-            [val, pos, newmmap, opt] = parse_value(pos, [], opt);
+            if (~isempty(type) && any(type == 'iUIulmLMhdD'))
+                [val, adv] = parse_block(pos, type, 1, opt);   % ({$<type>#: no markers)
+                pos = pos + adv;
+                vpos = p0;
+                newmmap = {};
+            else
+                [val, pos, newmmap, opt] = parse_value(pos, [], opt);
+            end
             if (vpos > p0)                         % no-op markers before it: "before" bytes
                 mmap{end}{2} = [vpos, pos - vpos, vpos - p0];
             else
@@ -939,7 +959,13 @@ if cc ~= '}'
             if opt.inschema_
                 opt.jsonpath_ = [opt.jsonpath_, '.', str];
             end
-            [val, pos, ~, opt] = parse_value(pos, type, opt);
+            if (~isempty(type) && ~opt.inschema_ && any(type == 'iUIulmLMhdD'))
+                % {$<type>#: the values have no markers of their own
+                [val, adv] = parse_block(pos, type, 1, opt);
+                pos = pos + adv;
+            else
+                [val, pos, ~, opt] = parse_value(pos, type, opt);
+            end
             if opt.inschema_
                 % Restore jsonpath after parsing
                 opt.jsonpath_ = opt.jsonpath_(1:end - length(str) - 1);
@@ -1190,6 +1216,9 @@ if any(typemarker == 'iUIulmLMhdD')
     cid = class(finfo.d);
     fdata = swapbytes_array(fdata, nbytes, count, opt.flipendian_);
     values = typecast(fdata, cid);
+    if (typemarker == 'h' && opt.halfbits_)
+        values = halfvalue_(values);
+    end
     return
 end
 
@@ -1238,6 +1267,9 @@ for e = 1:elemcount
             raw = raw(ebytes:-1:1);
         end
         elems{e} = typecast(raw(:)', class(einfo.d));
+        if (einfo.t == 'h' && opt.halfbits_)
+            elems{e} = halfvalue_(elems{e});
+        end
     else  % T or F
         elems{e} = raw(1) == uint8('T');
     end
@@ -1346,6 +1378,10 @@ end
 doswap = opt.flipendian_ && typeid ~= 10;
 sw = @(d) d(end:-1:1);  % byte reversal helper
 
+if (typeid >= 1 && typeid <= 7 && ~exist('datetime'))
+    typeid = -typeid;   % (Octave has no datetime or duration: kept as its id and bytes)
+end
+
 switch typeid
     case 1  % epoch_s: uint32
         if doswap
@@ -1380,7 +1416,7 @@ switch typeid
             payload = [sw(payload(1:4)), sw(payload(5:8))];
         end
         p = typecast(payload, 'single');
-        val = complex(double(p(1)), double(p(2)));
+        val = complex(p(1), p(2));
     case 9  % complex128: 2*float64
         if doswap
             payload = [sw(payload(1:8)), sw(payload(9:16))];
@@ -1397,7 +1433,10 @@ switch typeid
                             'node', sum(p(11:16) .* uint64([1099511627776, 4294967296, 16777216, 65536, 256, 1])));
         val = jdict(uuidstruct, 'kind', 'uuid');
     otherwise % unknown extension
-        val = jdict(payload, 'schema', struct('type', 'bytes', 'exttype', int32(typeid)));
+        % (kind "bytes" and the attribute exttype: what savebj writes back as this extension)
+        val = jdict(payload);
+        val.setattr(char(36), 'kind', 'bytes');
+        val.setattr(char(36), 'exttype', int32(abs(typeid)));
 end
 
 %% -------------------------------------------------------------------------
@@ -1741,10 +1780,16 @@ for t = 1:numel(tc)
     else
         b = uint8(in(bsxfun(@plus, tpos(j)' + 1, 0:len - 1)'));
     end
-    V(j) = num2cell(typecast(b(:)', cid));
+    v = typecast(b(:)', cid);
+    if (tc(t) == 'h' && opt.halfbits_)
+        v = halfvalue_(v);
+    end
+    V(j) = num2cell(v);
 end
-j = find(tm == 67 | tm == 66);          % C, B: one character
+j = find(tm == 67);                     % C: one character
 V(j) = num2cell(in(tpos(j) + 1));
+j = find(tm == 66);                     % B: one byte
+V(j) = num2cell(uint8(in(tpos(j) + 1)));
 V(tm == 84) = {true};
 V(tm == 70) = {false};
 V(tm == 90) = {[]};
@@ -1930,3 +1975,18 @@ elseif (isa(v, 'containers.Map'))
         tf = any(~cellfun('isempty', regexp(k, '^(?:x0x5F|x)?_[A-Za-z]\w*_$', 'once')));
     end
 end
+
+%% -------------------------------------------------------------------------
+function v = halfvalue_(b)
+% the values (single) of IEEE 754 half-precision numbers given as their uint16 bits
+b = double(b);
+s = 1 - 2 * (b >= 32768);
+e = mod(floor(b / 1024), 32);
+f = mod(b, 1024);
+v = s .* (1 + f / 1024) .* 2.^(e - 15);
+sub = (e == 0);
+v(sub) = s(sub) .* f(sub) / 1024 * 2^-14;
+top = (e == 31);
+v(top & f == 0) = s(top & f == 0) * Inf;
+v(top & f ~= 0) = NaN;
+v = single(v);

@@ -1220,8 +1220,14 @@ end
 hasInf = any(isinf(mat(:)));
 hasNaN = any(isnan(mat(:)));
 
+exact = {};
 if (isinteger(mat))
     floatformat = opt.intformat;
+    if ((isa(mat, 'int64') || isa(mat, 'uint64')) && ...
+        (any(mat(:) > 9007199254740992) || any(mat(:) < -9007199254740992)))
+        exact = int64str_(permute(mat, ndims(mat):-1:1));  % (beyond 2^53: '%.0f' rounds them)
+        floatformat = '%s';
+    end
 else
     floatformat = opt.floatformat;
 end
@@ -1236,7 +1242,11 @@ if (size(mat, 1) > 1 && opt.arrayindent == 1)
     formatstr = [opt.pads_{level + 1}, formatstr];
 end
 
-txt = sprintf(formatstr, permute(mat, ndims(mat):-1:1));
+if (isempty(exact))
+    txt = sprintf(formatstr, permute(mat, ndims(mat):-1:1));
+else
+    txt = sprintf(formatstr, exact{:});
+end
 txt(end - length(nl):end) = [];
 
 if (islogical(mat) && (numel(mat) == 1 || opt.parselogical == 1))
@@ -1251,6 +1261,37 @@ if (hasInf)
 end
 if (hasNaN)
     txt = strrep(txt, 'NaN', opt.nan);
+end
+
+%% -------------------------------------------------------------------------
+function s = int64str_(x)
+% the exact decimal texts of int64 or uint64 values x (sprintf prints them through a double:
+% '%.0f' rounds those beyond 2^53, and Octave's '%d' those of uint64 beyond 2^63)
+s = cell(1, numel(x));
+x = x(:)';
+if (isa(x, 'int64'))
+    for i = 1:numel(x)
+        s{i} = sprintf('%d', x(i));
+    end
+    return
+end
+big = x > uint64(intmax('int64'));
+for i = find(~big)
+    s{i} = sprintf('%d', int64(x(i)));
+end
+for i = find(big)
+    % x = q * 1e10 + r, q (< 1.9e9) and r (< 1e10) exact as doubles; the double estimate of q
+    % is off by at most one, and uint64 products and differences are exact (they saturate)
+    q = uint64(floor(double(x(i)) / 1e10));
+    while (q * uint64(1e10) > x(i))
+        q = q - 1;
+    end
+    r = x(i) - q * uint64(1e10);
+    while (r >= uint64(1e10))
+        q = q + 1;
+        r = r - uint64(1e10);
+    end
+    s{i} = sprintf('%.0f%010.0f', double(q), double(r));
 end
 
 %% -------------------------------------------------------------------------

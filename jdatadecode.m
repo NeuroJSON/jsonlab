@@ -137,6 +137,7 @@ if ~isfield(opt, 'fullarrayshape_')
     opt.N_ArrayFillValue_ = [prefix '_ArrayFillValue_'];
     opt.N_ArrayChunks_ = [prefix '_ArrayChunks_'];
     opt.N_ArrayShuffle_ = [prefix '_ArrayShuffle_'];
+    opt.N_ArrayZipEndian_ = [prefix '_ArrayZipEndian_'];
     opt.N_TableIndex_ = [prefix '_TableIndex_'];
     opt.N_TableSortOrder_ = [prefix '_TableSortOrder_'];
     opt.N_DataSchema_ = [prefix '_DataSchema_'];
@@ -187,6 +188,7 @@ if (~isfield(data, opt.N_ArrayType_) && isfield(data, 'x_ArrayType_'))
     opt.N_ArrayFillValue_ = 'x_ArrayFillValue_';
     opt.N_ArrayChunks_ = 'x_ArrayChunks_';
     opt.N_ArrayShuffle_ = 'x_ArrayShuffle_';
+    opt.N_ArrayZipEndian_ = 'x_ArrayZipEndian_';
     opt.N_TableIndex_ = 'x_TableIndex_';
     opt.N_TableData_ = 'x_TableData_';
     opt.N_TableSortOrder_ = 'x_TableSortOrder_';
@@ -226,6 +228,7 @@ N_ArrayCoords = opt.N_ArrayCoords_;
 N_ArrayUnits = opt.N_ArrayUnits_;
 N_ArrayChunks = opt.N_ArrayChunks_;
 N_ArrayShuffle = opt.N_ArrayShuffle_;
+N_ArrayZipEndian = opt.N_ArrayZipEndian_;
 N_TableIndex = opt.N_TableIndex_;
 N_TableSortOrder = opt.N_TableSortOrder_;
 
@@ -273,6 +276,12 @@ if (opt.maxlinklevel_ > 0 && isfield(data, N_ArrayType))
 end
 
 %% handle array data
+% (a "zero" _ArrayShape_ may leave out _ArrayData_: its _ArraySize_ is all it needs)
+iszero = isfield(data, N_ArrayType) && isfield(data, N_ArrayShape) && ~isfield(data, N_ArrayData) && ...
+    ~isfield(data, N_ArrayZipData) && all(arrayfun(@(d) strcmpi(shapename_(d.(N_ArrayShape)), 'zero'), data));
+if (iszero)
+    [data.(N_ArrayData)] = deal([]);
+end
 if (isfield(data, N_ArrayType) && (isfield(data, N_ArrayData) || (isfield(data, N_ArrayZipData) && ~isstruct(data.(N_ArrayZipData)))))
     newdata = cell(len, 1);
     for j = 1:len
@@ -448,6 +457,12 @@ if (isfield(data, N_ArrayType) && (isfield(data, N_ArrayData) || (isfield(data, 
                 else
                     ndata = reshape(typecast(decompfun(data(j).(N_ArrayZipData), decodeparam{:}), arraytype), dims);
                 end
+                % _ArrayZipEndian_: the byte order of the numbers before compressing
+                % (little when missing)
+                if (isfield(data, N_ArrayZipEndian) && ~isempty(data(j).(N_ArrayZipEndian)) && ...
+                    strcmpi(char(data(j).(N_ArrayZipEndian)), 'big') ~= bigendian_())
+                    ndata = swapbytes(ndata);
+                end
                 if (chartype == 1)
                     ndata = char(ndata);
                 elseif (chartype == 2)
@@ -556,9 +571,9 @@ if (isfield(data, N_ArrayType) && (isfield(data, N_ArrayData) || (isfield(data, 
                     error('The first dimension must be 2 for complex-valued arrays');
                 end
             else
-                arraydata = data.(N_ArrayData);
+                arraydata = data(j).(N_ArrayData);
             end
-            shapeid = data.(N_ArrayShape);
+            shapeid = data(j).(N_ArrayShape);
             if (isfield(data, N_ArrayZipSize))
                 datasize = data.(N_ArrayZipSize);
                 if (iscell(datasize))
@@ -598,17 +613,17 @@ if (isfield(data, N_ArrayType) && (isfield(data, N_ArrayData) || (isfield(data, 
             elseif (strcmpi(shapeid{1}, 'upper') || strcmpi(shapeid{1}, 'uppersymm'))
                 ndata = zeros(arraysize);
                 ndata(triu(true(size(ndata)))') = arraydata(:);
-                if (strcmpi(shapeid{1}, 'uppersymm'))
-                    ndata(triu(true(size(ndata)))) = arraydata(:);
-                end
                 ndata = ndata.';
+                if (strcmpi(shapeid{1}, 'uppersymm'))
+                    ndata = ndata + triu(ndata, 1).';   % (the lower triangle mirrors the upper)
+                end
             elseif (strcmpi(shapeid{1}, 'lower') || strcmpi(shapeid{1}, 'lowersymm'))
                 ndata = zeros(arraysize);
                 ndata(tril(true(size(ndata)))') = arraydata(:);
-                if (strcmpi(shapeid{1}, 'lowersymm'))
-                    ndata(tril(true(size(ndata)))) = arraydata(:);
-                end
                 ndata = ndata.';
+                if (strcmpi(shapeid{1}, 'lowersymm'))
+                    ndata = ndata + tril(ndata, -1).';  % (the upper triangle mirrors the lower)
+                end
             elseif (strcmpi(shapeid{1}, 'upperband') || strcmpi(shapeid{1}, 'uppersymmband'))
                 if (length(shapeid) > 1 && isvector(arraydata))
                     datasize = double([shapeid{2} + 1, prod(datasize) / (shapeid{2} + 1)]);
@@ -1104,5 +1119,28 @@ if (isfield(raw, opt.N_TableSortOrder_) && ~isempty(raw.(opt.N_TableSortOrder_))
         tab.Properties.UserData = struct;
     end
     tab.Properties.UserData.TableSortOrder = raw.(opt.N_TableSortOrder_);
+end
+end
+
+%% -------------------------------------------------------------------------
+function tf = bigendian_()
+% whether this machine is big-endian
+persistent big
+if (isempty(big))
+    [~, ~, e] = computer;
+    big = (e == 'B');
+end
+tf = big;
+end
+
+%% -------------------------------------------------------------------------
+function s = shapename_(shape)
+% the name of an _ArrayShape_ ("zero", or the first of {"band", 1, 2})
+s = shape;
+if (iscell(s))
+    s = s{1};
+end
+if (~ischar(s))
+    s = '';
 end
 end
