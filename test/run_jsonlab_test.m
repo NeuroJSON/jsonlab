@@ -5720,7 +5720,11 @@ if (ismember('specfix', tests))
     x = reshape(1:60, 3, 4, 5);
     lab = uint8(mod(reshape(0:59, 3, 4, 5), 3));
     ok = true;
-    for zz = {{'base64', 'zlib'}, {'zlib', 'base64'}, {'zlib', 'labelac'}, {'lzma', 'zstd'}}
+    lists = {{'base64', 'zlib'}, {'zlib', 'base64'}, {'zlib', 'labelac'}};
+    if (exist('zmat', 'file'))
+        lists{end + 1} = {'lzma', 'zstd'};     % (codecs of the ZMat toolbox only)
+    end
+    for zz = lists
         js = savejson('', struct('x', x, 'lab', lab), 'Compression', zz{1}, 'CompressArraySize', 0);
         y = loadjson(js);
         w = loadbj(savebj('', struct('x', x, 'lab', lab), 'Compression', zz{1}, 'CompressArraySize', 0));
