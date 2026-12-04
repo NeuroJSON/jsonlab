@@ -79,7 +79,9 @@ function output = savejson(rootname, obj, varargin)
 %                         code; 'mex' requires jdai; 'm' never uses it
 %           Compact [0|1]: 1- out compact JSON format (remove all newlines and tabs)
 %           Compression  'zlib', 'gzip', 'lzma', 'lzip', 'lz4', 'lz4hc', 'zstd', 'labelac' or 'slabelac'
-%                         (label arrays: segmentations, masks; experimental): specify array
+%                         (label arrays: segmentations, masks; experimental), 'base64'
+%                         (Base64 text as the codec, stored as the string) or 'identity'
+%                         (the bytes as they are, as Base64 text in JSON): specify array
 %                         compression method. The
 %                         data compression only applicable to numerical arrays
 %                         in 3D or higher dimensions, or when ArrayToStruct
@@ -233,7 +235,7 @@ end
 
 dozip = opt.compression;
 if (~isempty(dozip))
-    if (~ismember(dozip, {'zlib', 'gzip', 'lzma', 'lzip', 'lz4', 'lz4hc', 'zstd', 'labelac', 'slabelac'}) && isempty(regexp(dozip, '^blosc2', 'once')))
+    if (~ismember(dozip, {'zlib', 'gzip', 'lzma', 'lzip', 'lz4', 'lz4hc', 'zstd', 'labelac', 'slabelac', 'base64', 'identity'}) && isempty(regexp(dozip, '^blosc2', 'once')))
         error('compression method "%s" is not supported', dozip);
     end
 end
@@ -1086,7 +1088,7 @@ if (issparse(item))
         txt = [txt, padding0, '"_ArrayZipSize_":', sizestr, sep];
         txt = [txt, padding0, '"_ArrayZipType_":"', dozip, '"', sep];
         compfun = str2func([dozip 'encode']);
-        txt = [txt, padding0, '"_ArrayZipData_":"', base64encode(compfun(typecast(fulldata(:), 'uint8'))), '"', nl];
+        txt = [txt, padding0, '"_ArrayZipData_":"', zipjsontext_(compfun(typecast(fulldata(:), 'uint8')), dozip), '"', nl];
     else
         if (size(item, 1) == 1)
             % Row vector, store only column indices.
@@ -1128,7 +1130,7 @@ else
             % labels: the element size and the two fastest dimensions (item is row-major now)
             encodeparam = {length(typecast(fulldata(1), 'uint8')), size(item, 1) * isreal(item) + numel(item) * ~isreal(item), size(item, 2) * isreal(item) + ~isreal(item)};
         end
-        txt = [txt, padding0, '"_ArrayZipData_":"', char(base64encode(compfun(typecast(fulldata(:), 'uint8'), encodeparam{:}))), '"', nl];
+        txt = [txt, padding0, '"_ArrayZipData_":"', zipjsontext_(compfun(typecast(fulldata(:), 'uint8'), encodeparam{:}), dozip), '"', nl];
     else
         if (isreal(item))
             txt = [txt, padding0, '"_ArrayData_":', matdata2json(item(:)', level + 2, opt), nl];
@@ -1309,6 +1311,16 @@ else
 end
 
 %% -------------------------------------------------------------------------
+function s = zipjsontext_(z, method)
+% a compressed payload as JSON text: its Base64, unless the codec's output is text already
+% ("base64": stored as it is)
+if (strcmpi(method, 'base64'))
+    s = char(reshape(z, 1, []));
+else
+    s = char(base64encode(z));
+end
+
+%% -------------------------------------------------------------------------
 %  Optimized escapejsonstring - use strrep instead of regexprep when possible
 %% -------------------------------------------------------------------------
 function newstr = escapejsonstring(str, varargin)
@@ -1331,35 +1343,32 @@ end
 % Order matters: escape backslash first
 newstr = strrep(newstr, '\', '\\');
 newstr = strrep(newstr, '"', '\"');
-newstr = strrep(newstr, sprintf('\a'), '\a');
 newstr = strrep(newstr, sprintf('\b'), '\b');
 newstr = strrep(newstr, sprintf('\f'), '\f');
 newstr = strrep(newstr, sprintf('\n'), '\n');
 newstr = strrep(newstr, sprintf('\r'), '\r');
 newstr = strrep(newstr, sprintf('\t'), '\t');
-newstr = strrep(newstr, sprintf('\v'), '\v');
 
 % Handle unicode escape sequences - restore \\uXXXX to \uXXXX
 % Only process if string is long enough and contains backslashes
-len = length(newstr);
-if (len < 6)
-    return
-end
-
-% Check if there's any potential unicode escape sequence
-if (~any(newstr == '\'))
-    return
-end
-
-% Try fast path first (works in MATLAB and newer Octave with valid UTF-8)
-try
-    idx = strfind(newstr, '\\u');
-    if (~isempty(idx))
-        newstr = regexprep(newstr, '\\\\(u[0-9a-fA-F]{4})', '\\$1');
+if (length(newstr) >= 6 && any(newstr == '\'))
+    % Try fast path first (works in MATLAB and newer Octave with valid UTF-8)
+    try
+        idx = strfind(newstr, '\\u');
+        if (~isempty(idx))
+            newstr = regexprep(newstr, '\\\\(u[0-9a-fA-F]{4})', '\\$1');
+        end
+    catch
+        % Fallback for Octave with invalid UTF-8: use vectorized byte operations
+        newstr = escapejsonstring_unicode_fix(newstr);
     end
-catch
-    % Fallback for Octave with invalid UTF-8: use vectorized byte operations
-    newstr = escapejsonstring_unicode_fix(newstr);
+end
+
+% the other control characters, which JSON has no short escape for (no \a or \v) and does not
+% allow unescaped: \u00XX (after the step above, which would take a backslash before one)
+ctrl = unique(double(newstr(newstr < 32)));
+for c = reshape(ctrl, 1, [])
+    newstr = strrep(newstr, char(c), sprintf('\\u%04x', c));
 end
 
 %% -------------------------------------------------------------------------

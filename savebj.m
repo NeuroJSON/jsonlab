@@ -76,7 +76,8 @@ function output = savebj(rootname, obj, varargin)
 %          UnpackHex [1|0]: convert the 0x[hex code] output by loadjson
 %                         back to the string form
 %          Compression  'zlib', 'gzip', 'lzma', 'lzip', 'lz4', 'lz4hc', 'zstd', 'labelac' or 'slabelac'
-%                         (label arrays: segmentations, masks; experimental): specify array
+%                         (label arrays: segmentations, masks; experimental), 'base64'
+%                         (Base64 text as the codec) or 'identity' (the bytes as they are): specify array
 %                         compression method. The
 %                         data compression only applicable to numerical arrays
 %                         in 3D or higher dimensions, or when ArrayToStruct
@@ -286,7 +287,7 @@ end
 
 dozip = opt.compression;
 if (~isempty(dozip))
-    if (~ismember(dozip, {'zlib', 'gzip', 'lzma', 'lzip', 'lz4', 'lz4hc', 'zstd', 'labelac', 'slabelac'}) && isempty(regexp(dozip, '^blosc2', 'once')))
+    if (~ismember(dozip, {'zlib', 'gzip', 'lzma', 'lzip', 'lz4', 'lz4hc', 'zstd', 'labelac', 'slabelac', 'base64', 'identity'}) && isempty(regexp(dozip, '^blosc2', 'once')))
         error('compression method "%s" is not supported', dozip);
     end
 end
@@ -1338,6 +1339,13 @@ if (~isnumeric(item) && ~islogical(item) && ~ischar(item))
     error('input is not an array');
 end
 
+% a byte stream: a strongly typed array of bytes, [$B#n (JData; earlier drafts used H)
+if (~isempty(name) && isa(item, 'uint8') && isvector(item) && ~opt.messagepack && opt.nestarray == 0 && ...
+    ~opt.ubjson && ~opt.debug && strcmp(decodevarname(name, opt.unpackhex), '_ByteStream_'))
+    txt = [N_('_ByteStream_', opt), '[$B#', I_(int32(numel(item)), opt), char(item(:)')];
+    return
+end
+
 dozip = opt.compression;
 zipsize = opt.compressarraysize;
 format = opt.formatversion;
@@ -1352,7 +1360,9 @@ if (ismsgpack)
     isnest = 1;
 end
 
+% (a logical array: annotated, as BJData has no typed array of booleans to keep its type)
 if (~opt.nosubstruct_ && ((length(size(item)) > 2 && isnest == 0) || ...
+                          (islogical(item) && numel(item) > 1 && isnest == 0) || ...
                           issparse(item) || ~isreal(item) || opt.arraytostruct || ...
                           (~isempty(dozip) && numel(item) > zipsize)))
     cid = I_(uint32(max(size(item))), opt);

@@ -473,6 +473,9 @@ if cc ~= ']'
                     pos = endpos;
                 end
             end
+            if ~isempty(endpos) && ~strdone && hasbigint_(inputstr(pos:endpos))
+                endpos = [];    % (an integer beyond 2^53: read one by one, exactly)
+            end
             if ~isempty(endpos) && ~strdone
                 arraystr = ['[' inputstr(pos:endpos)];
                 arraystr = sscanf_prep(arraystr);
@@ -569,7 +572,9 @@ if cc ~= ']'
 end
 
 if opt.simplifycell && iscell(object) && ~isempty(object)
-    if all(cellfun('isclass', object, 'double')) || all(cellfun('isclass', object, 'struct'))
+    object = unifyints_(object);
+    if iscell(object) && (all(cellfun('isclass', object, 'double')) || all(cellfun('isclass', object, 'struct')) || ...
+                          all(cellfun('isclass', object, 'int64')) || all(cellfun('isclass', object, 'uint64')))
         if all(cellfun(@(e) isequal(size(object{1}), size(e)), object(2:end)))
             try
                 oldobj = object;
@@ -603,6 +608,109 @@ end
 
 %% -------------------------------------------------------------------------
 
+function tf = hasbigint_(str)
+% an integer literal above 2^53 (9007199254740992), which a double does not hold exactly
+tf = false;
+if (numel(str) < 16)
+    return
+end
+[t1, t2] = regexp(str, '\d{16,}', 'start', 'end');
+for k = 1:numel(t1)
+    before = ' ';
+    after = ' ';
+    if (t1(k) > 1)
+        before = str(t1(k) - 1);
+    end
+    if (t2(k) < numel(str))
+        after = str(t2(k) + 1);
+    end
+    if (any(before == '.eE+') || any(after == '.eE'))
+        continue
+    end
+    digits = str(t1(k):t2(k));
+    big = numel(digits) > 16;
+    if (numel(digits) == 16)
+        d = find(digits ~= '9007199254740992', 1);
+        ref = '9007199254740992';
+        big = ~isempty(d) && digits(d) > ref(d);
+    end
+    if (big)
+        tf = true;
+        return
+    end
+end
+
+%% -------------------------------------------------------------------------
+
+function num = exactint_(txt, num)
+% an integer literal above 2^53 kept exactly: uint64 when positive, int64 when negative (as jdai
+% reads them); a number written with a fraction or exponent, or out of range, stays double
+if (any(txt == '.' | txt == 'e' | txt == 'E'))
+    return
+end
+neg = (txt(1) == '-');
+d = txt(1 + (neg || txt(1) == '+'):end) - '0';
+if (isempty(d) || any(d < 0 | d > 9) || numel(d) > 20)
+    return
+end
+v = uint64(0);
+lim = intmax('uint64');
+for k = 1:numel(d)
+    dk = uint64(d(k));
+    if (v > idivide(lim - dk, uint64(10)))
+        return                          % (beyond uint64)
+    end
+    v = v * 10 + dk;
+end
+if (v <= uint64(9007199254740992))
+    return
+end
+if (~neg)
+    num = v;
+elseif (v == uint64(intmax('int64')) + 1)
+    num = intmin('int64');
+elseif (v <= uint64(intmax('int64')))
+    num = -int64(v);
+end
+
+%% -------------------------------------------------------------------------
+
+function object = unifyints_(object)
+% a list holding exact big integers (int64/uint64) and other integer-valued numbers: all of one
+% integer class, a row when all are numbers, so it becomes one array; doubles again (as any
+% other number list) when a value has a fraction or no class holds them all
+isbig = cellfun(@(e) isa(e, 'int64') || isa(e, 'uint64'), object);
+if (~any(isbig))
+    return
+end
+isnum = cellfun(@(e) (isnumeric(e) && isreal(e) && ~isempty(e)), object);
+dbl = ~isbig;
+hasu = any(cellfun(@(e) isa(e, 'uint64'), object(isnum)));
+hasneg = any(cellfun(@(e) any(e(:) < 0), object(isnum)));
+if (hasu && hasneg && all(cellfun(@(e) ~isa(e, 'uint64') || all(e(:) <= intmax('int64')), object(isnum))))
+    hasu = false;                       % (uint64 values that int64 holds, with negative ones)
+end
+if (~all(isnum) || (hasu && hasneg) || ...
+    (any(dbl) && ~all(cellfun(@(e) all(e(:) == fix(e(:))) && all(isfinite(e(:))), object(dbl)))))
+    if (all(isnum))
+        object = cellfun(@double, object, 'UniformOutput', false);
+        if (all(cellfun(@isscalar, object)))
+            object = reshape([object{:}], 1, []);
+        end
+    end
+    return
+end
+cls = 'int64';
+if (hasu)
+    cls = 'uint64';
+end
+object = cellfun(@(e) cast(e, cls), object, 'UniformOutput', false);
+if (all(cellfun(@isscalar, object)))
+    object = reshape([object{:}], 1, []);
+end
+
+%% -------------------------------------------------------------------------
+
 function [str, pos, index_esc] = parseStr(inputstr, pos, esc, index_esc, opt)
 inputlen = opt.inputlen_;
 pos = pos + 1;  % skip opening "
@@ -625,8 +733,12 @@ if index_esc <= length(esc) && inputstr(esc(index_esc)) == '"'
         elseif strcmp(str, '_NaN_')
             str = NaN;
         end
-    elseif length(str) == 6 && strcmp(str, '-_Inf_')
-        str = -Inf;
+    elseif length(str) == 6 && str(2) == '_' && strcmp(str(2:6), '_Inf_')
+        if str(1) == '-'
+            str = -Inf;
+        elseif str(1) == '+'
+            str = Inf;
+        end
     end
     return
 end
@@ -654,6 +766,8 @@ while pos <= inputlen
                     str = Inf;
                 elseif (strcmp(str, '-_Inf_'))
                     str = -Inf;
+                elseif (strcmp(str, '+_Inf_'))
+                    str = Inf;
                 elseif (strcmp(str, '_NaN_'))
                     str = NaN;
                 end
@@ -737,6 +851,9 @@ if pos <= inputlen && (inputstr(pos) == 'e' || inputstr(pos) == 'E')
     end
 end
 num = sscanf(inputstr(startpos:pos - 1), '%f', 1);
+if (pos - startpos >= 16 && abs(num) >= 2^53)
+    num = exactint_(inputstr(startpos:pos - 1), num);
+end
 
 %% -------------------------------------------------------------------------
 
@@ -1034,7 +1151,7 @@ lens = q(2:2:end) - starts;
 object = cell(1, nq / 2);
 for k = 1:nq / 2
     object{k} = seg(starts(k):starts(k) + lens(k) - 1);
-    if (lens(k) == 5 || lens(k) == 6) && any(strcmp(object{k}, {'_NaN_', '_Inf_', '-_Inf_'}))
+    if (lens(k) == 5 || lens(k) == 6) && any(strcmp(object{k}, {'_NaN_', '_Inf_', '-_Inf_', '+_Inf_'}))
         ok = false;                    % "_NaN_" and the like are numbers to the parser
         object = {};
         return
@@ -1218,6 +1335,14 @@ if (any(islit))
         if (numel(vals) ~= numel(j))
             return
         end
+        % an integer beyond 2^53 is read exactly by the element-by-element parser
+        big = find(abs(vals) >= 2^53);
+        for q = 1:numel(big)
+            txt = s(ls(j(big(q))):le(j(big(q))));
+            if (~any(txt == '.' | txt == 'e' | txt == 'E'))
+                return
+            end
+        end
         it = find(islit);
         tv(it(j)) = vals;
     end
@@ -1254,8 +1379,8 @@ si(iss) = 1:numel(so);
 % the strings JSONLab writes for special numbers are numbers
 k = find(lens == 5 | lens == 6);
 if (~isempty(k))
-    sv = [NaN, Inf, -Inf];
-    spec = [strcmp(strs(k), '_NaN_'); strcmp(strs(k), '_Inf_'); strcmp(strs(k), '-_Inf_')];
+    sv = [NaN, Inf, -Inf, Inf];
+    spec = [strcmp(strs(k), '_NaN_'); strcmp(strs(k), '_Inf_'); strcmp(strs(k), '-_Inf_'); strcmp(strs(k), '+_Inf_')];
     hit = any(spec, 1);
     if (any(hit))
         [w, ~] = find(spec(:, hit));
@@ -1757,7 +1882,9 @@ function object = simplifycell_(object, opt)
 % a list of values as an array, as the element-by-element parser does: same-size numbers or
 % structs concatenated along a new leading dimension
 if opt.simplifycell && iscell(object) && ~isempty(object)
-    if all(cellfun('isclass', object, 'double')) || all(cellfun('isclass', object, 'struct'))
+    object = unifyints_(object);
+    if iscell(object) && (all(cellfun('isclass', object, 'double')) || all(cellfun('isclass', object, 'struct')) || ...
+                          all(cellfun('isclass', object, 'int64')) || all(cellfun('isclass', object, 'uint64')))
         nd = cellfun('ndims', object);
         same = all(nd == nd(1));
         for k = 1:nd(1) * same

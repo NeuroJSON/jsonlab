@@ -297,7 +297,7 @@ if (isfield(data, N_ArrayType) && (isfield(data, N_ArrayData) || (isfield(data, 
             if (isfield(data, N_ArrayZipType))
                 zipmethod = data(j).(N_ArrayZipType);
             end
-            if (ismember(zipmethod, {'zlib', 'gzip', 'lzma', 'lzip', 'lz4', 'lz4hc', 'zstd', 'base64', 'labelac', 'slabelac'}) || ~isempty(regexp(zipmethod, '^blosc2', 'once')))
+            if (ismember(zipmethod, {'zlib', 'gzip', 'lzma', 'lzip', 'lz4', 'lz4hc', 'zstd', 'base64', 'identity', 'labelac', 'slabelac'}) || ~isempty(regexp(zipmethod, '^blosc2', 'once')))
                 decodeparam = {};
                 if (~isempty(regexp(zipmethod, '^blosc2', 'once')))
                     decompfun = @blosc2decode;
@@ -333,28 +333,45 @@ if (isfield(data, N_ArrayType) && (isfield(data, N_ArrayData) || (isfield(data, 
                     chartype = 1 + strcmp(arraytype, 'logical');   % 1: char, 2: logical
                     arraytype = 'uint8';
                 end
-                if (isfield(data, N_ArrayChunks) && iscell(data(j).(N_ArrayZipData)))
-                    chunks_cell = data(j).(N_ArrayZipData);
+                swapend = isfield(data, N_ArrayZipEndian) && ~isempty(data(j).(N_ArrayZipEndian)) && ...
+                    strcmpi(char(data(j).(N_ArrayZipEndian)), 'big') ~= bigendian_();
+                unb64 = needbase64 && ~strcmp(zipmethod, 'base64');
+                zipdata = data(j).(N_ArrayZipData);
+                if (isfield(data, N_ArrayChunks) && (iscell(zipdata) || ((isnumeric(zipdata) || islogical(zipdata)) && ~isa(zipdata, 'uint8'))))
+                    % (a list of raw or constant tiles alone may have been read as a numeric array)
+                    chunks_cell = zipdata;
                     chunkshape = double(data(j).(N_ArrayChunks));
+                    % a tile stored as null, a constant or its raw numbers (chunk extension 4.3)
+                    fillval = [];
+                    if (isfield(data, N_ArrayFillValue) && ~isempty(data(j).(N_ArrayFillValue)))
+                        fillval = data(j).(N_ArrayFillValue);
+                    end
+                    tilefun = @(elem, n, nre) chunktile_(elem, n, nre, arraytype, decompfun, decodeparam, ...
+                                                         unb64, fillval, swapend);
                     if (numel(chunkshape) == 1)
                         % 1-D chunked decode: concatenate flat byte buffers
-                        nchunks = numel(chunks_cell);
+                        nchunks = ceil(prod(double(dims)) / chunkshape);
+                        chunks_cell = chunklist_(chunks_cell, nchunks);
                         % Collect the chunks, then concatenate once. Growing a
                         % buffer inside the loop recopies every byte decoded so
                         % far on each iteration, making the assembly quadratic
                         % in the chunk count. The leading empty element keeps
                         % the concatenation uint8 when nchunks is 0.
                         chunkparts = cell(1, nchunks + 1);
-                        chunkparts{1} = uint8([]);
+                        chunkparts{1} = zeros(1, 0, arraytype);
+                        total = prod(double(dims));
+                        nreal = total;          % (a dense complex buffer: the real parts, then the imaginary)
+                        if (isfield(data, N_ArrayIsComplex) && flag_(data(j).(N_ArrayIsComplex)) && ...
+                            ~isfield(data, N_ArrayShape) && ~(isfield(data, N_ArrayIsSparse) && flag_(data(j).(N_ArrayIsSparse))))
+                            nreal = total / 2;
+                        end
                         for ci = 1:nchunks
-                            chunkblob = uint8(chunks_cell{ci}(:)');
-                            if (needbase64 && ~strcmp(zipmethod, 'base64'))
-                                chunkblob = base64decode(chunkblob);
-                            end
-                            tmpchunk = decompfun(chunkblob, decodeparam{:});
+                            p0 = (ci - 1) * chunkshape;
+                            n = max(0, min(chunkshape, total - p0));
+                            tmpchunk = tilefun(chunks_cell{ci}, n, max(0, min(n, nreal - p0)));
                             chunkparts{ci + 1} = tmpchunk(:)';
                         end
-                        ndata = typecast([chunkparts{:}], arraytype);
+                        ndata = [chunkparts{:}];
                     else
                         % N-D chunked decode: two modes depending on array type.
                         % Dense: _ArrayChunks_ is in _ArraySize_ (original) order;
@@ -379,6 +396,7 @@ if (isfield(data, N_ArrayType) && (isfield(data, N_ArrayData) || (isfield(data, 
                             chunkshape_perm = min(chunkshape_perm, arrsize_perm);
                             nchunks_nd = ceil(arrsize_perm ./ chunkshape_perm);
                             ntiles = prod(nchunks_nd);
+                            chunks_cell = chunklist_(chunks_cell, ntiles);
                             iscpx_arr = isfield(data, N_ArrayIsComplex) && flag_(data(j).(N_ArrayIsComplex));
                             if (iscpx_arr)
                                 ndata = complex(cast(zeros(arrsize_perm), arraytype));
@@ -388,11 +406,6 @@ if (isfield(data, N_ArrayType) && (isfield(data, N_ArrayData) || (isfield(data, 
                             tidx = cell(1, ndim);
                             for ci = 1:ntiles
                                 [tidx{:}] = ind2sub(nchunks_nd, ci);
-                                chunkblob = uint8(chunks_cell{ci}(:)');
-                                if (needbase64 && ~strcmp(zipmethod, 'base64'))
-                                    chunkblob = base64decode(chunkblob);
-                                end
-                                rawchunk = typecast(decompfun(chunkblob, decodeparam{:}), arraytype);
                                 ranges = cell(1, ndim);
                                 tilesize = zeros(1, ndim);
                                 for d = 1:ndim
@@ -401,6 +414,8 @@ if (isfield(data, N_ArrayType) && (isfield(data, N_ArrayData) || (isfield(data, 
                                     ranges{d} = r1:r2;
                                     tilesize(d) = r2 - r1 + 1;
                                 end
+                                ntile = prod(tilesize);
+                                rawchunk = tilefun(chunks_cell{ci}, ntile * (1 + iscpx_arr), ntile);
                                 if (iscpx_arr)
                                     half = numel(rawchunk) / 2;
                                     ndata(ranges{:}) = complex(reshape(rawchunk(1:half), tilesize), ...
@@ -427,15 +442,11 @@ if (isfield(data, N_ArrayType) && (isfield(data, N_ArrayData) || (isfield(data, 
                             chunkshape_nd = min(chunkshape_nd, zipsize);
                             nchunks_nd = ceil(zipsize ./ chunkshape_nd);
                             ntiles = prod(nchunks_nd);
+                            chunks_cell = chunklist_(chunks_cell, ntiles);
                             ndata = cast(zeros(zipsize), arraytype);
                             tidx = cell(1, ndim);
                             for ci = 1:ntiles
                                 [tidx{:}] = ind2sub(nchunks_nd, ci);
-                                chunkblob = uint8(chunks_cell{ci}(:)');
-                                if (needbase64 && ~strcmp(zipmethod, 'base64'))
-                                    chunkblob = base64decode(chunkblob);
-                                end
-                                rawchunk = typecast(decompfun(chunkblob, decodeparam{:}), arraytype);
                                 ranges = cell(1, ndim);
                                 tilesize = zeros(1, ndim);
                                 for d = 1:ndim
@@ -444,6 +455,7 @@ if (isfield(data, N_ArrayType) && (isfield(data, N_ArrayData) || (isfield(data, 
                                     ranges{d} = r1:r2;
                                     tilesize(d) = r2 - r1 + 1;
                                 end
+                                rawchunk = tilefun(chunks_cell{ci}, prod(tilesize), prod(tilesize));
                                 ndata(ranges{:}) = reshape(rawchunk, tilesize);
                             end
                             % Re-flatten to "rows-concatenated" format for downstream ZipSize block
@@ -452,15 +464,22 @@ if (isfield(data, N_ArrayType) && (isfield(data, N_ArrayData) || (isfield(data, 
                             % _ArrayZipSize_ stays unchanged; dims already set from line 236
                         end
                     end
-                elseif (needbase64 && strcmp(zipmethod, 'base64') == 0)
-                    ndata = reshape(typecast(decompfun(base64decode(data(j).(N_ArrayZipData)), decodeparam{:}), arraytype), dims);
                 else
-                    ndata = reshape(typecast(decompfun(data(j).(N_ArrayZipData), decodeparam{:}), arraytype), dims);
+                    blob = data(j).(N_ArrayZipData);
+                    if (unb64)
+                        blob = base64decode(blob);
+                    end
+                    blob = decompfun(blob, decodeparam{:});
+                    if (strcmp(zipmethod, 'base64') && ischar(data(j).(N_ArrayZipData)))
+                        % "base64" in JSON: the codec's Base64 text stored as the string; one
+                        % encoded once more (as JSON's text of binary data, by earlier jdai) too
+                        blob = rebase64_(blob, prod(double(dims)), arraytype);
+                    end
+                    ndata = reshape(typecast(blob, arraytype), dims);
                 end
                 % _ArrayZipEndian_: the byte order of the numbers before compressing
                 % (little when missing)
-                if (isfield(data, N_ArrayZipEndian) && ~isempty(data(j).(N_ArrayZipEndian)) && ...
-                    strcmpi(char(data(j).(N_ArrayZipEndian)), 'big') ~= bigendian_())
+                if (swapend)
                     ndata = swapbytes(ndata);
                 end
                 if (chartype == 1)
@@ -611,15 +630,17 @@ if (isfield(data, N_ArrayType) && (isfield(data, N_ArrayData) || (isfield(data, 
             if (strcmpi(shapeid{1}, 'diag'))
                 ndata = spdiags(arraydata(:), 0, arraysize(1), arraysize(2));
             elseif (strcmpi(shapeid{1}, 'upper') || strcmpi(shapeid{1}, 'uppersymm'))
-                ndata = zeros(arraysize);
-                ndata(triu(true(size(ndata)))') = arraydata(:);
+                % (the row-major upper triangle of an m x n matrix: the column-major lower
+                % triangle of its n x m transpose; also for a non-square matrix)
+                ndata = zeros(fliplr(double(arraysize(:)')));
+                ndata(tril(true(size(ndata)))) = arraydata(:);
                 ndata = ndata.';
                 if (strcmpi(shapeid{1}, 'uppersymm'))
                     ndata = ndata + triu(ndata, 1).';   % (the lower triangle mirrors the upper)
                 end
             elseif (strcmpi(shapeid{1}, 'lower') || strcmpi(shapeid{1}, 'lowersymm'))
-                ndata = zeros(arraysize);
-                ndata(tril(true(size(ndata)))') = arraydata(:);
+                ndata = zeros(fliplr(double(arraysize(:)')));
+                ndata(triu(true(size(ndata)))) = arraydata(:);
                 ndata = ndata.';
                 if (strcmpi(shapeid{1}, 'lowersymm'))
                     ndata = ndata + tril(ndata, -1).';  % (the upper triangle mirrors the lower)
@@ -628,7 +649,7 @@ if (isfield(data, N_ArrayType) && (isfield(data, N_ArrayData) || (isfield(data, 
                 if (length(shapeid) > 1 && isvector(arraydata))
                     datasize = double([shapeid{2} + 1, prod(datasize) / (shapeid{2} + 1)]);
                 end
-                ndata = spdiags(reshape(arraydata, min(arraysize), datasize(1)), -datasize(1) + 1:0, arraysize(2), arraysize(1)).';
+                ndata = bandmatrix_(arraydata, datasize(1), arraysize, datasize(1) - 1:-1:0);
                 if (strcmpi(shapeid{1}, 'uppersymmband'))
                     diagonal = diag(ndata);
                     ndata = ndata + ndata.';
@@ -638,7 +659,7 @@ if (isfield(data, N_ArrayType) && (isfield(data, N_ArrayData) || (isfield(data, 
                 if (length(shapeid) > 1 && isvector(arraydata))
                     datasize = double([shapeid{2} + 1, prod(datasize) / (shapeid{2} + 1)]);
                 end
-                ndata = spdiags(reshape(arraydata, min(arraysize), datasize(1)), 0:datasize(1) - 1, arraysize(2), arraysize(1)).';
+                ndata = bandmatrix_(arraydata, datasize(1), arraysize, 0:-1:-(datasize(1) - 1));
                 if (strcmpi(shapeid{1}, 'lowersymmband'))
                     diagonal = diag(ndata);
                     ndata = ndata + ndata.';
@@ -648,7 +669,7 @@ if (isfield(data, N_ArrayType) && (isfield(data, N_ArrayData) || (isfield(data, 
                 if (length(shapeid) > 1 && isvector(arraydata))
                     datasize = double([shapeid{2} + shapeid{3} + 1, prod(datasize) / (shapeid{2} + shapeid{3} + 1)]);
                 end
-                ndata = spdiags(reshape(arraydata, min(arraysize), datasize(1)), double(shapeid{2}):-1:-double(shapeid{3}), arraysize(1), arraysize(2));
+                ndata = bandmatrix_(arraydata, datasize(1), arraysize, double(shapeid{2}):-1:-double(shapeid{3}));
             elseif (strcmpi(shapeid{1}, 'toeplitz'))
                 arraydata = reshape(arraydata, flipud(datasize(:))');
                 ndata = toeplitz(arraydata(1:arraysize(1), 2), arraydata(1:arraysize(2), 1));
@@ -794,10 +815,14 @@ if (hastable && isfield(data, N_TableRecords))
             newdata{j} = array2table(ndata);
         end
         if (isfield(data(j), N_TableRows) && ~isempty(data(j).(N_TableRows)))
-            newdata{j}.Properties.RowNames = data(j).(N_TableRows)(:);
+            newdata{j}.Properties.RowNames = tablenames_(data(j).(N_TableRows));
         end
         if (isfield(data(j), N_TableCols) && ~isempty(data(j).(N_TableCols)))
-            newdata{j}.Properties.VariableNames = data(j).(N_TableCols);
+            [names, types] = tablenames_(data(j).(N_TableCols));
+            newdata{j}.Properties.VariableNames = names;
+            for k = 1:min(numel(types), width(newdata{j}))
+                newdata{j}.(k) = tablecast_(newdata{j}.(k), types{k});
+            end
         end
         if (isfield(data(j), N_TableIndex) && ~isempty(data(j).(N_TableIndex)))
             if (isempty(newdata{j}.Properties.UserData))
@@ -844,14 +869,20 @@ N_MapData = opt.N_MapData_;
 if (isfield(data, N_MapData))
     newdata = cell(len, 1);
     for j = 1:len
-        key = cell(1, length(data(j).(N_MapData)));
-        val = cell(size(key));
-        for k = 1:length(data(j).(N_MapData))
-            key{k} = data(j).(N_MapData){k}{1};
-            val{k} = jdatadecode(data(j).(N_MapData){k}{2}, opt);
+        [key, val] = mappairs_(data(j).(N_MapData));
+        for k = 1:numel(val)
+            val{k} = jdatadecode(val{k}, opt);
         end
-        ndata = containers.Map(key, val);
-        newdata{j} = ndata;
+        if (isempty(key))
+            newdata{j} = containers.Map();
+        elseif (all(cellfun(@(x) isnumeric(x) && isscalar(x), key)))
+            newdata{j} = containers.Map(cellfun(@double, key, 'UniformOutput', false), val, 'UniformValues', false);
+        elseif (all(cellfun(@ischar, key)))
+            newdata{j} = containers.Map(key, val, 'UniformValues', false);
+        else
+            % keys of mixed types, which a containers.Map cannot hold: the {key, value} pairs, one per row
+            newdata{j} = [key(:), val(:)];
+        end
     end
     if (len == 1)
         newdata = newdata{1};
@@ -972,15 +1003,21 @@ end
 %% handle bytestream and arbitrary matlab objects
 N_ByteStream = opt.N_ByteStream_;
 N_DataInfo = opt.N_DataInfo_;
-if (isfield(data, N_ByteStream) && isfield(data, N_DataInfo))
+if (isfield(data, N_ByteStream))
+    % a stream of bytes: Base64 text in JSON, a byte array (or a binary H) in BJData; a MATLAB
+    % object's serialization when _DataInfo_ names its class, the bytes themselves otherwise
     newdata = cell(len, 1);
     for j = 1:len
-        if (isfield(data(j).(N_DataInfo), 'MATLABObjectClass'))
-            if (needbase64)
-                newdata{j} = getArrayFromByteStream(base64decode(data(j).(N_ByteStream)));
-            else
-                newdata{j} = getArrayFromByteStream(data(j).(N_ByteStream));
-            end
+        bytes = data(j).(N_ByteStream);
+        if (ischar(bytes) || isa(bytes, 'string'))
+            bytes = base64decode(char(bytes));
+        end
+        bytes = reshape(uint8(bytes), 1, []);
+        if (isfield(data, N_DataInfo) && isstruct(data(j).(N_DataInfo)) && ...
+            isfield(data(j).(N_DataInfo), 'MATLABObjectClass') && exist('getArrayFromByteStream'))
+            newdata{j} = getArrayFromByteStream(bytes);
+        else
+            newdata{j} = bytes;
         end
     end
     if (len == 1)
@@ -1134,6 +1171,208 @@ tf = big;
 end
 
 %% -------------------------------------------------------------------------
+function raw = chunktile_(elem, n, nre, arraytype, decompfun, decodeparam, unb64, fillval, swapend)
+% one chunk element as the serialized buffer of its tile, n numbers of which the first nre are real
+% parts (the rest are the imaginary parts of a complex array): a compressed byte string (BJData) or
+% Base64 string (JSON); or (chunk extension 4.3) null, an unwritten tile of _ArrayFillValue_ (or 0);
+% a number, a tile of that constant; or an array of n numbers, the tile itself, uncompressed
+% (a raw tile is never uint8 in BJData, and a JSON one reads as doubles)
+if (ischar(elem) || isa(elem, 'string') || isa(elem, 'uint8'))
+    if (isa(elem, 'uint8'))
+        blob = reshape(elem, 1, []);
+    else
+        blob = reshape(uint8(char(elem)), 1, []);
+        if (unb64)
+            blob = base64decode(blob);
+        end
+    end
+    raw = typecast(decompfun(blob, decodeparam{:}), arraytype);
+    return
+end
+if (iscell(elem))
+    if (~all(cellfun(@(x) (isnumeric(x) || islogical(x)) && isscalar(x), elem)))
+        error('a raw chunk must hold numbers');
+    end
+    elem = cellfun(@double, elem);   % (a list of numbers left as a cell)
+end
+if (numel(elem) == n && n > 0 && ~isempty(elem))
+    raw = cast(reshape(elem, 1, []), arraytype);
+elseif (isempty(elem) || isscalar(elem))
+    v = elem;
+    if (isempty(v))
+        v = fillval;
+        if (isempty(v))
+            v = 0;
+        end
+    end
+    raw = zeros(1, n, arraytype);
+    raw(1:nre) = cast(v(1), arraytype);
+else
+    error('a chunk of %d numbers for a tile of %d', numel(elem), n);
+end
+if (swapend)
+    raw = swapbytes(raw);   % (reversed again with the compressed tiles, which hold the stored order)
+end
+end
+
+%% -------------------------------------------------------------------------
+
+function c = chunklist_(z, ntiles)
+% _ArrayZipData_ of a chunked array as one cell per tile
+if (iscell(z))
+    c = reshape(z, 1, []);
+elseif (ntiles > 1 && size(z, 1) == ntiles)
+    c = num2cell(z, 2)';                % equal raw tiles, one per row
+elseif (numel(z) == ntiles)
+    c = num2cell(reshape(z, 1, []));    % constant tiles
+elseif (ntiles == 1)
+    c = {z};
+else
+    error('_ArrayZipData_ has %d chunks for %d tiles', numel(z), ntiles);
+end
+if (numel(c) ~= ntiles)
+    error('_ArrayZipData_ has %d chunks for %d tiles', numel(c), ntiles);
+end
+end
+
+%% -------------------------------------------------------------------------
+
+function blob = rebase64_(blob, nelem, arraytype)
+% the bytes of a "base64" payload Base64-encoded a second time, decoded again when their count
+% is not the array's and the second decode gives exactly that
+try
+    nbytes = nelem * numel(typecast(zeros(1, 1, arraytype), 'uint8'));
+catch
+    return
+end
+blob = reshape(uint8(blob), 1, []);
+if (numel(blob) == nbytes || mod(numel(blob), 4) ~= 0)
+    return
+end
+c = char(blob);
+if (all(isstrprop(c, 'alphanum') | c == '+' | c == '/' | c == '='))
+    again = reshape(uint8(base64decode(c)), 1, []);
+    if (numel(again) == nbytes)
+        blob = again;
+    end
+end
+end
+
+%% -------------------------------------------------------------------------
+
+function A = bandmatrix_(data, nrows, arraysize, kd)
+% a band matrix from its storage (LAPACK's, as the spec has it): nrows rows of equal width in
+% row-major order, row r holding diagonal kd(r) (column - row), each element in its own column
+m = double(arraysize(1));
+n = double(arraysize(2));
+if (numel(kd) ~= nrows)
+    error('_ArrayShape_: %d band rows for %d diagonals', nrows, numel(kd));
+end
+rows = reshape(double(data(:)), [], nrows).';
+w = size(rows, 2);
+ii = [];
+jj = [];
+vv = [];
+for r = 1:nrows
+    j = max(1, 1 + kd(r)):min([n, m + kd(r), w]);
+    ii = [ii, j - kd(r)]; %#ok<AGROW>
+    jj = [jj, j]; %#ok<AGROW>
+    vv = [vv, rows(r, j)]; %#ok<AGROW>
+end
+A = sparse(ii, jj, vv, m, n);
+end
+
+%% -------------------------------------------------------------------------
+
+function [names, types] = tablenames_(items)
+% _TableCols_/_TableRows_: names, or {"DataName": ..., "DataType": ...} records
+if (isstruct(items))
+    items = num2cell(items);
+elseif (~iscell(items))
+    items = {items};
+end
+names = cell(1, numel(items));
+types = cell(1, numel(items));
+for k = 1:numel(items)
+    it = items{k};
+    if (isstruct(it))
+        if (isfield(it, 'DataName'))
+            names{k} = char(it.DataName);
+        end
+        if (isfield(it, 'DataType'))
+            types{k} = char(it.DataType);
+        end
+    elseif (isnumeric(it))
+        names{k} = num2str(it);
+    else
+        names{k} = char(it);
+    end
+end
+names = names(:)';
+end
+
+%% -------------------------------------------------------------------------
+
+function col = tablecast_(col, type)
+% a table column of the "DataType" of its _TableCols_ record (the numeric _ArrayType_ names, "bool")
+if (~ischar(type) || isempty(type))
+    return
+end
+switch type
+    case {'float16', 'half', 'float32', 'single'}
+        type = 'single';
+    case 'float64'
+        type = 'double';
+    case 'bool'
+        type = 'logical';
+end
+if (~any(strcmp(type, {'double', 'single', 'logical', 'int8', 'uint8', 'int16', 'uint16', ...
+                       'int32', 'uint32', 'int64', 'uint64'})))
+    return
+end
+if (iscell(col))
+    if (~all(cellfun(@(x) (isnumeric(x) || islogical(x)) && isscalar(x), col)))
+        return
+    end
+    col = cellfun(@double, col);
+end
+if (strcmp(type, 'logical'))
+    col = logical(col);
+else
+    col = cast(col, type);
+end
+end
+
+%% -------------------------------------------------------------------------
+
+function [key, val] = mappairs_(pairs)
+% _MapData_ is [[key, value], ...]: read as a cell of 2-element cells, an N-by-2 cell or array
+key = {};
+val = {};
+if (isempty(pairs))
+    return
+end
+if (~iscell(pairs))
+    pairs = num2cell(pairs);
+end
+if (any(cellfun(@iscell, pairs(:))))
+    % (a pair of two numbers may have been read as a 2-element array)
+    num2 = cellfun(@(p) ~iscell(p) && numel(p) == 2, pairs);
+    pairs(num2) = cellfun(@num2cell, pairs(num2), 'UniformOutput', false);
+end
+if (all(cellfun(@iscell, pairs(:))))
+    key = cellfun(@(p) p{1}, pairs(:)', 'UniformOutput', false);
+    val = cellfun(@(p) p{2}, pairs(:)', 'UniformOutput', false);
+elseif (size(pairs, 2) == 2)
+    key = pairs(:, 1)';
+    val = pairs(:, 2)';
+else
+    error('_MapData_ must be a list of [key, value] pairs');
+end
+end
+
+%% -------------------------------------------------------------------------
+
 function s = shapename_(shape)
 % the name of an _ArrayShape_ ("zero", or the first of {"band", 1, 2})
 s = shape;

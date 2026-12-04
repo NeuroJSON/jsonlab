@@ -371,7 +371,24 @@ k = 0;
 if (b > e)
     return
 end
+% (the key's properties first: "&a key:", "!!str key:")
+[anchor, tag, b] = yaml_props(s, b, e); %#ok<ASGLU>
+if (b > e)
+    return
+end
 c = s(b);
+if (c == '*')
+    % an alias as the key: "*a : value" (an anchor name may hold ':', so "*a:" is an alias)
+    j = b + 1;
+    while (j <= e && s(j) ~= 32 && s(j) ~= 9)
+        j = j + 1;
+    end
+    j = yaml_skip_blanks(s, j, e);
+    if (j <= e && s(j) == ':' && (j == e || s(j + 1) == 32 || s(j + 1) == 9))
+        k = j;
+    end
+    return
+end
 if (c == '"' || c == '''')
     j = yaml_close_quote(s, b, e);
     if (j == 0)
@@ -383,8 +400,8 @@ if (c == '"' || c == '''')
     end
     return
 end
-if (any(c == '[{|>*'))
-    return                              % a flow collection, a block scalar or an alias
+if (any(c == '[{|>'))
+    return                              % a flow collection or a block scalar
 end
 cp = find(s(b:e) == ':') + b - 1;
 for j = cp
@@ -403,17 +420,38 @@ for pass = 1:2
     if (a > e || (s(a) ~= '&' && s(a) ~= '!'))
         break
     end
-    k = a + 1;
-    while (k <= e && ~any(s(k) == [' ', char(9), ',]}']))
-        k = k + 1;
-    end
+    k = yaml_prop_end(s, a, e);
     if (s(a) == '&')
         anchor = s(a + 1:k - 1);
     else
         tag = s(a + 1:k - 1);
+        if (isempty(tag))
+            tag = '!';                  % the non-specific tag "!": a plain scalar is a string
+        end
     end
     a = yaml_skip_blanks(s, k, e);
 end
+
+%% =========================================================================
+function k = yaml_prop_end(s, a, e)
+% the end (exclusive) of the property (&anchor, !tag) at s(a); a verbatim tag !<...> may hold any
+% character but '>'
+k = a + 1;
+if (s(a) == '!' && k <= e && s(k) == '<')
+    g = find(s(k:e) == '>', 1);
+    if (~isempty(g))
+        k = k + g;
+        return
+    end
+end
+while (k <= e && ~any(s(k) == [' ', char([9 10]), ',]}']))
+    k = k + 1;
+end
+
+%% =========================================================================
+function tf = yaml_strtag(tag)
+% a tag that makes the node a string: !!str (its verbatim form), or the non-specific "!"
+tf = any(strcmp(tag, {'!str', '!', '<tag:yaml.org,2002:str>'}));
 
 %% =========================================================================
 function yaml_remember(P, anchor, v)
@@ -461,19 +499,19 @@ end
 if (a ~= cb)
     if (a > P.ce(i))
         [v, i] = yaml_block(P, i + 1, [], parent);
-        if (isempty(v) && isnumeric(v) && strcmp(tag, '!str'))
+        if (isempty(v) && isnumeric(v) && yaml_strtag(tag))
             v = char(zeros(1, 0));      % "!!str" with no node: an empty string
         end
         yaml_remember(P, anchor, v);
         return
     end
-    if (yaml_key_colon(P, i, cb) == 0 || any(P.s(a) == '[{"'''))
+    if (yaml_key_colon(P, i, cb) == 0 && ~yaml_qkey(P, i, a))
         [v, i] = yaml_inline(P, i, a, parent, anchor, tag);
         return
     end
 end
 
-if (yaml_key_colon(P, i, cb) > 0)
+if (yaml_key_colon(P, i, cb) > 0 || yaml_qkey(P, i, cb))
     [v, i] = yaml_mapping(P, i, [cb, cind], cind);
     return
 end
@@ -537,8 +575,9 @@ if (a <= e && (s(a) == '"' || s(a) == ''''))
     key = yaml_quoted(P, s(a:e), 1, line);
     return
 end
-if (a <= e && s(a) == '?')
-    yaml_bad(line, 'complex keys ("? ") are not read');
+if (a <= e && s(a) == '*')
+    key = yaml_scalar_key(yaml_alias(P, line, s(a + 1:e)), line);   % an alias as the key
+    return
 end
 if (a <= e && (s(a) == '&' || s(a) == '!'))
     % "!!str key:", "&a key:": the key after its properties
@@ -550,6 +589,39 @@ if (a <= e && (s(a) == '&' || s(a) == '!'))
     end
 end
 key = s(a:e);
+
+%% =========================================================================
+function key = yaml_scalar_key(v, line)
+% a node (an explicit "? " key, an alias) as a key's text: a string or a number
+if (ischar(v))
+    key = v;
+elseif ((isnumeric(v) || islogical(v)) && isscalar(v))
+    if (islogical(v))
+        key = 'false';
+        if (v)
+            key = 'true';
+        end
+    else
+        key = sprintf('%.17g', v);      % (its shortest form that reads back the same)
+        for d = 1:16
+            t = sprintf('%.*g', d, v);
+            if (str2double(t) == v)
+                key = t;
+                break
+            end
+        end
+    end
+elseif (isempty(v) && isnumeric(v))
+    key = 'null';
+else
+    yaml_bad(line, 'complex keys (a mapping or a list as a key) are not read');
+end
+
+%% =========================================================================
+function tf = yaml_qkey(P, i, b)
+% "?" alone or "? ..." at b: an explicit mapping key
+ce = P.ce(i);
+tf = b <= ce && P.s(b) == '?' && (b == ce || P.s(b + 1) == 32 || P.s(b + 1) == 9);
 
 %% =========================================================================
 function [v, i] = yaml_mapping(P, i, ov, ind)
@@ -584,28 +656,43 @@ while (true)
         break                           % a list after "key:" at the same indentation ends here
     end
 
-    colon = yaml_key_colon(P, i, cb);
-    if (colon == 0)
-        yaml_bad(i, 'a mapping entry without "key: "');
-    end
-    key = yaml_key_text(P, i, cb, colon - 1);
-    a = yaml_skip_blanks(P.s, colon + 1, P.ce(i));
-    [anchor, tag, a] = yaml_props(P.s, a, P.ce(i));
-
-    if (a > P.ce(i))
-        % the value on the next lines: deeper, or a list at the key's indentation
-        i = i + 1;
+    if (yaml_qkey(P, i, cb))
+        % "? key" (a node, on this line and deeper ones), then an optional ": value" line
+        rest = yaml_skip_blanks(P.s, cb + 1, P.ce(i));
+        if (rest > P.ce(i))
+            [kv, i] = yaml_block(P, i + 1, [], ind);
+        else
+            [kv, i] = yaml_block(P, i, [rest, rest - P.st(i)], ind);
+        end
+        key = yaml_scalar_key(kv, i - 1);
         while (i <= P.endl && P.blank(i))
             i = i + 1;
         end
-        if (i <= P.endl && P.ind(i) == ind && yaml_seq_entry(P, i, P.b(i)))
-            [val, i] = yaml_sequence(P, i, [], ind);
-        else
-            [val, i] = yaml_block(P, i, [], ind);
+        val = [];
+        if (i <= P.endl && P.ind(i) == ind && P.s(P.b(i)) == ':' && ...
+            (P.b(i) == P.ce(i) || P.s(P.b(i) + 1) == 32 || P.s(P.b(i) + 1) == 9))
+            a = yaml_skip_blanks(P.s, P.b(i) + 1, P.ce(i));
+            if (a > P.ce(i))
+                [val, i] = yaml_value_below(P, i, ind);
+            else
+                [val, i] = yaml_block(P, i, [a, a - P.st(i)], ind);
+            end
         end
-        yaml_remember(P, anchor, val);
     else
-        [val, i] = yaml_inline(P, i, a, ind, anchor, tag);
+        colon = yaml_key_colon(P, i, cb);
+        if (colon == 0)
+            yaml_bad(i, 'a mapping entry without "key: "');
+        end
+        key = yaml_key_text(P, i, cb, colon - 1);
+        a = yaml_skip_blanks(P.s, colon + 1, P.ce(i));
+        [anchor, tag, a] = yaml_props(P.s, a, P.ce(i));
+
+        if (a > P.ce(i))
+            [val, i] = yaml_value_below(P, i, ind);
+            yaml_remember(P, anchor, val);
+        else
+            [val, i] = yaml_inline(P, i, a, ind, anchor, tag);
+        end
     end
 
     if (strcmp(key, '<<'))
@@ -638,6 +725,37 @@ for k = 1:length(merges)
 end
 for k = 1:length(keys)
     v.(yaml_field(keys{k}, P.opt)) = vals{k};
+end
+
+%% =========================================================================
+function [val, i] = yaml_value_below(P, i, ind)
+% a mapping value on the lines after line i ("key:" or ":" ends it): deeper, or a list at the
+% key's indentation, which may follow a line of the value's properties alone
+i = i + 1;
+while (i <= P.endl && P.blank(i))
+    i = i + 1;
+end
+if (i <= P.endl && P.ind(i) > ind)
+    [anchor, tag, a] = yaml_props(P.s, P.b(i), P.ce(i));
+    if (a > P.ce(i) && a ~= P.b(i))
+        j = i + 1;
+        while (j <= P.endl && P.blank(j))
+            j = j + 1;
+        end
+        if (j <= P.endl && P.ind(j) == ind && yaml_seq_entry(P, j, P.b(j)))
+            [val, i] = yaml_sequence(P, j, [], ind);
+            if (isempty(val) && yaml_strtag(tag))
+                val = char(zeros(1, 0));
+            end
+            yaml_remember(P, anchor, val);
+            return
+        end
+    end
+end
+if (i <= P.endl && P.ind(i) == ind && yaml_seq_entry(P, i, P.b(i)))
+    [val, i] = yaml_sequence(P, i, [], ind);
+else
+    [val, i] = yaml_block(P, i, [], ind);
 end
 
 %% =========================================================================
@@ -740,7 +858,7 @@ while (i <= P.endl)
     i = i + 1;
 end
 t = yaml_fold_plain(t);
-if (strcmp(tag, '!str'))
+if (yaml_strtag(tag))
     v = t;
 else
     v = yaml_resolve(t, P.numchars);
@@ -775,10 +893,22 @@ else
     ind = -1;
 end
 rows = {};
+tabind = false;                         % (content indented by tabs, which YAML does not allow: read leniently)
 while (i <= P.endl)
-    if (P.b(i) > P.e(i))
+    % the indentation is spaces only: a tab after it is content (" \tx" is "\tx" at indentation 1)
+    w = P.e(i) - P.st(i) + 1;
+    sp = 0;
+    while (sp < w && s(P.st(i) + sp) == 32)
+        sp = sp + 1;
+    end
+    if (tabind)
+        sp = P.ind(i);
+        empty = P.b(i) > P.e(i);
+    else
+        empty = sp == w;
+    end
+    if (empty)
         % an empty line (a comment here is content); spaces beyond the indentation are content
-        w = P.e(i) - P.st(i) + 1;
         if (ind >= 0 && w > ind)
             rows{end + 1} = s(P.st(i) + ind:P.e(i)); %#ok<AGROW>
         else
@@ -788,12 +918,16 @@ while (i <= P.endl)
         continue
     end
     if (ind < 0)
-        if (P.ind(i) <= parent)
+        if (sp <= parent && P.ind(i) > parent && P.b(i) <= P.e(i))
+            tabind = true;
+            sp = P.ind(i);
+        end
+        if (sp <= parent)
             break
         end
-        ind = P.ind(i);
+        ind = sp;
     end
-    if (P.ind(i) < ind)
+    if (sp < ind)
         break
     end
     rows{end + 1} = s(P.st(i) + ind:P.e(i)); %#ok<AGROW>
@@ -1106,6 +1240,9 @@ function [v, at, keytext] = yaml_flow(P, t, at, line)
 % text (as a key)
 len = length(t);
 at = yaml_skip_ws(t, at);
+if (at < len && t(at) == '?' && any(t(at + 1) == [32 9 10]))
+    at = yaml_skip_ws(t, at + 1);       % "? key" in a flow collection: an explicit key
+end
 if (at > len)
     yaml_bad(line, 'a flow collection ends early');
 end
@@ -1115,14 +1252,14 @@ keytext = [];
 anchor = '';
 tag = '';
 while (at <= len && (t(at) == '&' || t(at) == '!'))
-    k = at + 1;
-    while (k <= len && ~any(t(k) == [' ', char([9 10]), ',]}']))
-        k = k + 1;
-    end
+    k = yaml_prop_end(t, at, len);
     if (t(at) == '&')
         anchor = t(at + 1:k - 1);
     else
         tag = t(at + 1:k - 1);
+        if (isempty(tag))
+            tag = '!';
+        end
     end
     at = yaml_skip_ws(t, k);
 end
@@ -1225,7 +1362,10 @@ else
     str = yaml_fold_plain(t(at:e));
     at = k;
     keytext = str;
-    if (strcmp(tag, '!str'))
+    if (isempty(str) && ~yaml_strtag(tag))
+        keytext = 'null';               % (an empty plain key is null, as jdai names it)
+    end
+    if (yaml_strtag(tag))
         v = str;
     else
         v = yaml_resolve(str, P.numchars);

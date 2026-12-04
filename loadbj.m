@@ -299,6 +299,19 @@ end
 
 %% -------------------------------------------------------------------------
 
+function [val, pos] = parse_hbytes_(pos, opt)
+% JData: a binary _ByteStream_ is an H value whose payload is raw bytes, not a number (pos at H)
+[bytelen, pos] = parse_length(pos + 1, opt);
+endpos = pos + bytelen - 1;
+if opt.inputlen_ < endpos
+    error_pos('End of file while expecting end of inputstr', opt, pos);
+end
+val = uint8(opt.inputstr_(pos:endpos));
+val = val(:)';
+pos = endpos + 1;
+
+%% -------------------------------------------------------------------------
+
 function [bytelen, pos] = parse_length(pos, opt)
 % Parse length value (common pattern in parse_name and parseStr)
 inputstr = opt.inputstr_;
@@ -945,6 +958,9 @@ if cc ~= '}' && count ~= 0
                 pos = pos + adv;
                 vpos = p0;
                 newmmap = {};
+            elseif (isempty(type) && inputstr(vpos) == 'H' && strcmp(keyname, '_ByteStream_'))
+                [val, pos] = parse_hbytes_(vpos, opt);
+                newmmap = {};
             else
                 [val, pos, newmmap, opt] = parse_value(pos, [], opt);
             end
@@ -963,6 +979,10 @@ if cc ~= '}' && count ~= 0
                 % {$<type>#: the values have no markers of their own
                 [val, adv] = parse_block(pos, type, 1, opt);
                 pos = pos + adv;
+            elseif (isempty(type) && ~opt.inschema_ && strcmp(keyname, '_ByteStream_') && ...
+                    skip_markers(pos, opt) == 'H')
+                [~, pos] = skip_markers(pos, opt);
+                [val, pos] = parse_hbytes_(pos, opt);
             else
                 [val, pos, ~, opt] = parse_value(pos, type, opt);
             end
@@ -1472,6 +1492,9 @@ if (ischar(in))
     s = in;
 else
     s = char(in);
+end
+if (~isempty(strfind(s, '_ByteStream_H')))
+    return                              % (a binary _ByteStream_: raw bytes, for the old parser)
 end
 
 isz = zeros(1, 256);                    % the size of an integer (a length) by its marker

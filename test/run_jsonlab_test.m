@@ -86,9 +86,9 @@ if (ismember('js', tests))
     test_jsonlab('empty struct', @savejson, struct, '{}', 'compact', 1);
     test_jsonlab('empty struct with fields', @savejson, repmat(struct('a', 1), 0, 1), '[]');
     test_jsonlab('empty string', @savejson, '', '""', 'compact', 1);
-    test_jsonlab('string escape', @savejson, sprintf('jdata\n\b\ashall\tprevail\t"\"\\'), '"jdata\n\b\ashall\tprevail\t\"\"\\"');
+    test_jsonlab('string escape', @savejson, sprintf('jdata\n\b\ashall\tprevail\t"\"\\'), '"jdata\n\b\u0007shall\tprevail\t\"\"\\"');
     if (exist('string'))
-        test_jsonlab('string type', @savejson, string(sprintf('jdata\n\b\ashall\tprevail')), '"jdata\n\b\ashall\tprevail"', 'compact', 1);
+        test_jsonlab('string type', @savejson, string(sprintf('jdata\n\b\ashall\tprevail')), '"jdata\n\b\u0007shall\tprevail"', 'compact', 1);
         test_jsonlab('string array', @savejson, [string('jdata'), string('shall'), string('prevail')], '["jdata","shall","prevail"]', 'compact', 1);
     end
     test_jsonlab('empty name', @savejson, loadjson('{"":""}'), '{"":""}', 'compact', 1);
@@ -169,17 +169,17 @@ if (ismember('js', tests))
         a(a ~= 0) = find(a);
 
         test_jsonlab('lower band matrix', @savejson, tril(a), ...
-                     '{"_ArrayType_":"double","_ArraySize_":[3,4],"_ArrayZipSize_":[2,3],"_ArrayShape_":["lowerband",1],"_ArrayData_":[1,5,9,0,2,6]}', 'compact', 1, 'usearrayshape', 1);
+                     '{"_ArrayType_":"double","_ArraySize_":[3,4],"_ArrayZipSize_":[2,4],"_ArrayShape_":["lowerband",1],"_ArrayData_":[1,5,9,0,2,6,0,0]}', 'compact', 1, 'usearrayshape', 1);
         test_jsonlab('upper band matrix', @savejson, triu(a), ...
-                     '{"_ArrayType_":"double","_ArraySize_":[3,4],"_ArrayZipSize_":[3,3],"_ArrayShape_":["upperband",2],"_ArrayData_":[7,11,0,4,8,12,1,5,9]}', 'compact', 1, 'usearrayshape', 1);
+                     '{"_ArrayType_":"double","_ArraySize_":[3,4],"_ArrayZipSize_":[3,4],"_ArrayShape_":["upperband",2],"_ArrayData_":[0,0,7,11,0,4,8,12,1,5,9,0]}', 'compact', 1, 'usearrayshape', 1);
         test_jsonlab('diag matrix', @savejson, tril(triu(a)), ...
                      '{"_ArrayType_":"double","_ArraySize_":[3,4],"_ArrayShape_":"diag","_ArrayData_":[1,5,9]}', 'compact', 1, 'usearrayshape', 1);
         test_jsonlab('band matrix', @savejson, a, ...
-                     '{"_ArrayType_":"double","_ArraySize_":[3,4],"_ArrayZipSize_":[4,3],"_ArrayShape_":["band",2,1],"_ArrayData_":[7,11,0,4,8,12,1,5,9,0,2,6]}', 'compact', 1, 'usearrayshape', 1);
+                     '{"_ArrayType_":"double","_ArraySize_":[3,4],"_ArrayZipSize_":[4,4],"_ArrayShape_":["band",2,1],"_ArrayData_":[0,0,7,11,0,4,8,12,1,5,9,0,2,6,0,0]}', 'compact', 1, 'usearrayshape', 1);
         a = a(:, 1:3);
         a = uint8(tril(a) + tril(a)');
         test_jsonlab('symmetric band matrix', @savejson, a, ...
-                     '{"_ArrayType_":"uint8","_ArraySize_":[3,3],"_ArrayZipSize_":[2,3],"_ArrayShape_":["lowersymmband",1],"_ArrayData_":[2,10,18,0,2,6]}', 'compact', 1, 'usearrayshape', 1);
+                     '{"_ArrayType_":"uint8","_ArraySize_":[3,3],"_ArrayZipSize_":[2,3],"_ArrayShape_":["lowersymmband",1],"_ArrayData_":[2,10,18,2,6,0]}', 'compact', 1, 'usearrayshape', 1);
         a(a == 0) = 1;
         test_jsonlab('lower triangular matrix', @savejson, tril(a), ...
                      '{"_ArrayType_":"uint8","_ArraySize_":[3,3],"_ArrayShape_":"lower","_ArrayData_":[2,2,10,1,6,18]}', 'compact', 1, 'usearrayshape', 1);
@@ -366,17 +366,17 @@ if (ismember('bj', tests))
         a(a ~= 0) = find(a);
 
         test_jsonlab('lower band matrix', @savebj, tril(a), ...
-                     '{U<11>_ArrayType_SU<6>doubleU<11>_ArraySize_[$U#U<2><3><4>U<14>_ArrayZipSize_[$U#U<2><2><3>U<12>_ArrayShape_[SU<9>lowerbandU<1>]U<11>_ArrayData_[$U#U<6><1><5><9><0><2><6>}', 'debug', 1, 'usearrayshape', 1);
+                     '{U<11>_ArrayType_SU<6>doubleU<11>_ArraySize_[$U#U<2><3><4>U<14>_ArrayZipSize_[$U#U<2><2><4>U<12>_ArrayShape_[SU<9>lowerbandU<1>]U<11>_ArrayData_[$U#U<8><1><5><9><0><2><6><0><0>}', 'debug', 1, 'usearrayshape', 1);
         test_jsonlab('upper band matrix', @savebj, triu(a), ...
-                     '{U<11>_ArrayType_SU<6>doubleU<11>_ArraySize_[$U#U<2><3><4>U<14>_ArrayZipSize_[$U#U<2><3><3>U<12>_ArrayShape_[SU<9>upperbandU<2>]U<11>_ArrayData_[$U#U<9><7><11><0><4><8><12><1><5><9>}', 'debug', 1, 'usearrayshape', 1);
+                     '{U<11>_ArrayType_SU<6>doubleU<11>_ArraySize_[$U#U<2><3><4>U<14>_ArrayZipSize_[$U#U<2><3><4>U<12>_ArrayShape_[SU<9>upperbandU<2>]U<11>_ArrayData_[$U#U<12><0><0><7><11><0><4><8><12><1><5><9><0>}', 'debug', 1, 'usearrayshape', 1);
         test_jsonlab('diag matrix', @savebj, tril(triu(a)), ...
                      '{U<11>_ArrayType_SU<6>doubleU<11>_ArraySize_[$U#U<2><3><4>U<12>_ArrayShape_SU<4>diagU<11>_ArrayData_[$U#U<3><1><5><9>}', 'debug', 1, 'usearrayshape', 1);
         test_jsonlab('band matrix', @savebj, a, ...
-                     '{U<11>_ArrayType_SU<6>doubleU<11>_ArraySize_[$U#U<2><3><4>U<14>_ArrayZipSize_[$U#U<2><4><3>U<12>_ArrayShape_[SU<4>bandU<2>U<1>]U<11>_ArrayData_[$U#U<12><7><11><0><4><8><12><1><5><9><0><2><6>}', 'debug', 1, 'usearrayshape', 1);
+                     '{U<11>_ArrayType_SU<6>doubleU<11>_ArraySize_[$U#U<2><3><4>U<14>_ArrayZipSize_[$U#U<2><4><4>U<12>_ArrayShape_[SU<4>bandU<2>U<1>]U<11>_ArrayData_[$U#U<16><0><0><7><11><0><4><8><12><1><5><9><0><2><6><0><0>}', 'debug', 1, 'usearrayshape', 1);
         a = a(:, 1:3);
         a = uint8(tril(a) + tril(a)');
         test_jsonlab('symmetric band matrix', @savebj, a, ...
-                     '{U<11>_ArrayType_SU<5>uint8U<11>_ArraySize_[$U#U<2><3><3>U<14>_ArrayZipSize_[$U#U<2><2><3>U<12>_ArrayShape_[SU<13>lowersymmbandU<1>]U<11>_ArrayData_[$U#U<6><2><10><18><0><2><6>}', 'debug', 1, 'usearrayshape', 1);
+                     '{U<11>_ArrayType_SU<5>uint8U<11>_ArraySize_[$U#U<2><3><3>U<14>_ArrayZipSize_[$U#U<2><2><3>U<12>_ArrayShape_[SU<13>lowersymmbandU<1>]U<11>_ArrayData_[$U#U<6><2><10><18><2><6><0>}', 'debug', 1, 'usearrayshape', 1);
         a(a == 0) = 1;
         test_jsonlab('lower triangular matrix', @savebj, tril(a), ...
                      '{U<11>_ArrayType_SU<5>uint8U<11>_ArraySize_[$U#U<2><3><3>U<12>_ArrayShape_SU<5>lowerU<11>_ArrayData_[$U#U<6><2><2><10><1><6><18>}', 'debug', 1, 'usearrayshape', 1);
@@ -1853,6 +1853,26 @@ if (ismember('yaml', tests))
     test_jsonlab('load octal', @savejson, loadyaml('a: 0o17'), '{"a":15}', 'compact', 1);
     test_jsonlab('load root scalar', @savejson, loadyaml('just text'), '"just text"', 'compact', 1);
     test_jsonlab('load not a number', @savejson, loadyaml(sprintf('a: [2.3.1]\nb: 0400E5500')), '{"a":["2.3.1"],"b":"0400E5500"}', 'compact', 1);
+    %% explicit keys, properties and aliases on keys, tags, tabs in block scalars
+    tmp = loadyaml(sprintf('? a\n  b\n: 1\n? c\nd: [? e : f]\n'));
+    test_jsonlab('explicit keys', @savejson, tmp, '{"a b":1,"c":[],"d":{"e":"f"}}', 'compact', 1);
+    tmp = loadyaml(sprintf('? |\n  block\n: - one\n  - two\n'));
+    fn = fieldnames(tmp);
+    test_jsonlab('block scalar key, compact list value', @savejson, numel(fn) == 1 && strcmp(decodevarname(fn{1}), sprintf('block\n')) && ...
+                 isequal(tmp.(fn{1}), {'one', 'two'}), '[true]', 'compact', 1);
+    tmp = loadyaml(sprintf('&k a: &v b\n*v : *k\n!!str 12: ! 34\n'));
+    test_jsonlab('anchors, aliases and tags on keys', @savejson, tmp, '{"a":"b","b":"a","12":"34"}', 'compact', 1);
+    tmp = loadyaml(sprintf('foo: |-\n \tbar\nx: !<tag:yaml.org,2002:str> 5\n'));
+    test_jsonlab('tab after a block scalar''s indentation', @savejson, tmp, '{"foo":"\tbar","x":"5"}', 'compact', 1);
+    tmp = loadyaml(sprintf('seq:\n &s\n- a\n- b\nre: *s\n'));
+    test_jsonlab('properties before a list', @savejson, tmp, '{"seq":["a","b"],"re":["a","b"]}', 'compact', 1);
+    try
+        loadyaml(sprintf('? a: 1\n: v\n'));
+        ok = false;
+    catch
+        ok = true;
+    end
+    test_jsonlab('a mapping as a key refused', @savejson, ok, '[true]', 'compact', 1);
 end
 
 %%
@@ -1941,6 +1961,7 @@ if (ismember('yamledge', tests))
     test_jsonlab('plain number', @saveyaml, tmp.val, '777');
     tmp = loadyaml('val: 0x1F');
     test_jsonlab('hex number', @saveyaml, tmp.val, '31');
+
 end
 
 %%
@@ -5635,7 +5656,80 @@ if (ismember('specfix', tests))
     test_jsonlab('loadbj/savebj unknown extension keeps its type id', @savejson, isequal(double(savebj('', loadbj(bj))), double(bj)), '[true]', 'compact', 1);
     x = loadbj(['E' 'U' char(8) 'U' char(8) char(typecast(single([1.5 -2]), 'uint8'))]);
     test_jsonlab('loadbj complex64 is single', @savejson, isa(x, 'single') && x == complex(single(1.5), single(-2)), '[true]', 'compact', 1);
-    clear zip sp cx e z v lg x st js mm names ok bsl u8 bj mmv_a mmv_b ext fn u a;
+
+    % "+_Inf_", _MapData_, _ByteStream_, typed _TableCols_
+    x = loadjson('{"a":"+_Inf_","b":["+_Inf_","-_Inf_"]}');
+    test_jsonlab('loadjson "+_Inf_"', @savejson, isequal(x.a, Inf) && isequal(x.b, [Inf -Inf]), '[true]', 'compact', 1);
+    x = loadjson('{"_MapData_":[["a",1],["b","x"]]}');
+    test_jsonlab('_MapData_ of names', @savejson, isa(x, 'containers.Map') && x('a') == 1 && strcmp(x('b'), 'x'), '[true]', 'compact', 1);
+    x = loadjson('{"_MapData_":[[1,"u"],[2,"v"]]}');
+    test_jsonlab('_MapData_ of numbers', @savejson, isa(x, 'containers.Map') && strcmp(x(2), 'v'), '[true]', 'compact', 1);
+    x = loadjson('{"m":{"_MapData_":[["k1",1],[2,"v2"]]},"y":{"_ArrayType_":"uint8","_ArraySize_":[1,2],"_ArrayData_":[1,2]}}');
+    test_jsonlab('_MapData_ of mixed keys', @savejson, iscell(x.m) && isequal(x.m(:, 1)', {'k1', 2}) && isa(x.y, 'uint8'), '[true]', 'compact', 1);
+    x = loadjson('{"_ByteStream_":"AAH/"}');
+    test_jsonlab('loadjson _ByteStream_', @savejson, isa(x, 'uint8') && isequal(x, uint8([0 1 255])), '[true]', 'compact', 1);
+    x = loadbj(['{U' char(12) '_ByteStream_' 'H' 'U' char(3) char([0 1 255]) '}']);
+    test_jsonlab('loadbj binary _ByteStream_', @savejson, isa(x, 'uint8') && isequal(x, uint8([0 1 255])), '[true]', 'compact', 1);
+    if (exist('cell2table') ~= 0)
+        x = loadjson(['{"_TableCols_":[{"DataName":"a","DataType":"uint32"},{"DataName":"b","DataType":"string"}],' ...
+                      '"_TableRows_":[],"_TableRecords_":[[1,"x"],[2,"y"]]}']);
+        test_jsonlab('typed _TableCols_', @savejson, isa(x, 'table') && isequal(x.Properties.VariableNames, {'a', 'b'}) && ...
+                     isa(x.a, 'uint32'), '[true]', 'compact', 1);
+    end
+
+    % chunk extension 4.3: constant, unwritten (null) and raw tiles
+    x = loadjson(['{"_ArrayType_":"double","_ArraySize_":[2,4],"_ArrayZipType_":"zlib","_ArrayZipSize_":[1,8],' ...
+                  '"_ArrayChunks_":[1,2],"_ArrayZipData_":[5,null,[1,2],"_NaN_"]}']);
+    test_jsonlab('constant, null and raw tiles', @savejson, isequaln(x, [5 5 0 0; 1 2 NaN NaN]), '[true]', 'compact', 1);
+    x = loadjson(['{"_ArrayType_":"int16","_ArraySize_":[6],"_ArrayZipType_":"zlib","_ArrayZipSize_":[1,6],' ...
+                  '"_ArrayChunks_":[4],"_ArrayZipData_":[[1,2,3,4],[9,8]]}']);
+    test_jsonlab('raw flat tiles', @savejson, isa(x, 'int16') && isequal(x, int16([1 2 3 4 9 8])), '[true]', 'compact', 1);
+    x = loadjson(['{"_ArrayType_":"double","_ArraySize_":[2,2],"_ArrayFillValue_":7,"_ArrayZipType_":"zlib",' ...
+                  '"_ArrayZipSize_":[1,4],"_ArrayChunks_":[1,2],"_ArrayZipData_":["eJxjYACBD/YMEOAAAAvnAXA=",null]}']);
+    test_jsonlab('unwritten tile of the fill value', @savejson, isequaln(x, [1 2; NaN NaN]), '[true]', 'compact', 1);
+    x = loadjson(['{"_ArrayType_":"double","_ArraySize_":[2],"_ArrayZipType_":"base64","_ArrayZipSize_":[1,2],' ...
+                  '"_ArrayZipData_":"QUFBQUFBQUE4RDhBQUFBQUFBQUFRQT09"}']);
+    test_jsonlab('base64 payload encoded twice (accepted)', @savejson, isequal(x, [1 2]), '[true]', 'compact', 1);
+
+    % loadjson: integers above 2^53 exactly; savebj: logical arrays annotated
+    u = [intmax('uint64') uint64(1)];
+    x = loadjson(savejson('', u));
+    test_jsonlab('loadjson uint64 beyond 2^53', @savejson, isa(x, 'uint64') && isequal(x, u), '[true]', 'compact', 1);
+    x = loadjson('{"a":-9223372036854775808,"b":[[9007199254740993,1],[2,3]],"c":[1.5,9007199254740993],"d":[1000000000000000,2]}');
+    test_jsonlab('loadjson int64 beyond 2^53', @savejson, isa(x.a, 'int64') && x.a == intmin('int64') && isa(x.b, 'uint64') && ...
+                 isequal(size(x.b), [2 2]) && x.b(1, 1) == uint64(9007199254740992) + 1 && isa(x.c, 'double') && ...
+                 isequal(size(x.c), [1 2]) && isa(x.d, 'double') && isequal(x.d, [1e15 2]), '[true]', 'compact', 1);
+    x = loadbj(savebj('', logical([1 0 1])));
+    test_jsonlab('savebj logical vector', @savejson, islogical(x) && isequal(x, [true false true]), '[true]', 'compact', 1);
+    x = loadbj(savebj('', struct('a', rand(3, 4, 2) > 0.5, 'b', true)));
+    test_jsonlab('savebj logical N-D array', @savejson, islogical(x.a) && isequal(size(x.a), [3 4 2]) && islogical(x.b), '[true]', 'compact', 1);
+    x = reshape(1:12, 3, 4);
+    e = jdataencode(struct('a', x), 'Compression', 'zlib', 'CompressArraySize', 0, 'FormatVersion', 4, 'ArrayChunks', [2 2 2 2]);
+    y = jdatadecode(e);
+    test_jsonlab('ArrayChunks longer than the array''s dims', @savejson, isequal(y.a, x), '[true]', 'compact', 1);
+    % codecs "identity" (the bytes; their Base64 in JSON) and "base64" (its text, as the string in JSON)
+    x = magic(4);
+    js = savejson('', x, 'Compression', 'identity', 'CompressArraySize', 0, 'compact', 1);
+    test_jsonlab('identity codec round trip', @savejson, isequal(loadjson(js), x) && isequal(loadbj(savebj('', x, 'Compression', 'identity', 'CompressArraySize', 0)), x), '[true]', 'compact', 1);
+    test_jsonlab('identity codec is Base64 once', @savejson, ~isempty(strfind(js, '"AAAAAAAAMEAAAAAA')), '[true]', 'compact', 1);
+    js = savejson('', [1 2], 'Compression', 'base64', 'CompressArraySize', 0, 'compact', 1);
+    test_jsonlab('base64 codec is Base64 once in JSON', @savejson, strcmp(js, '{"_ArrayType_":"double","_ArraySize_":[1,2],"_ArrayZipSize_":[1,2],"_ArrayZipType_":"base64","_ArrayZipData_":"AAAAAAAA8D8AAAAAAAAAQA=="}') && ...
+                 isequal(loadjson(js), [1 2]), '[true]', 'compact', 1);
+    % _ByteStream_ in BJData: [$B#n
+    mm = containers.Map();
+    mm('_ByteStream_') = uint8([0 1 255]);
+    bj = savebj('', mm);
+    test_jsonlab('savebj _ByteStream_ as [$B', @savejson, isequal(double(bj(16:end)), double(['[$B#U' char([3 0 1 255]) '}'])) && isequal(loadbj(bj), uint8([0 1 255])), '[true]', 'compact', 1);
+    % band matrices in the spec's (LAPACK) storage; non-square triangles
+    js = '{"_ArrayType_":"double","_ArraySize_":[6,6],"_ArrayShape_":["band",2,1],"_ArrayData_":[[0,0,13,24,35,46],[0,12,23,34,45,56],[11,22,33,44,55,66],[21,32,43,54,65,0]]}';
+    [ii, jj] = ndgrid(1:6, 1:6);
+    x = (10 * ii + jj) .* ((jj - ii) <= 2 & (ii - jj) <= 1);
+    test_jsonlab('band matrix of the spec', @savejson, isequal(full(loadjson(js)), x) && isequal(full(loadjson(savejson('', x, 'UseArrayShape', 1, 'FormatVersion', 4))), x), '[true]', 'compact', 1);
+    test_jsonlab('non-square upper matrix', @savejson, [1 2 3; 0 4 5], '{"_ArrayType_":"double","_ArraySize_":[2,3],"_ArrayShape_":"upper","_ArrayData_":[1,2,3,4,5]}', 'compact', 1, 'usearrayshape', 1);
+    test_jsonlab('non-square lower matrix round trip', @savejson, isequal(loadjson(savejson('', [1 0; 2 3; 4 5], 'UseArrayShape', 1)), [1 0; 2 3; 4 5]), '[true]', 'compact', 1);
+    x = loadbj(savebj('', sparse([0 1; 2 0]), 'Compression', 'zlib', 'CompressArraySize', 0, 'ArrayChunks', [1 1 1]));
+    test_jsonlab('ArrayChunks longer than a sparse array''s dims', @savejson, isequal(x, sparse([0 1; 2 0])), '[true]', 'compact', 1);
+    clear zip sp cx e z v lg x st js mm names ok bsl u8 bj mmv_a mmv_b ext fn u a y ii jj;
 end
 
 if (ismember('msgpack', tests))
@@ -5747,6 +5841,9 @@ if (ismember('msgpack', tests))
         for packed = 0:1
             x = rtvals{k};
             ref = loadbj(savebj('', x));
+            if (islogical(ref) && ~isscalar(ref))
+                ref = uint8(ref);   % (BJData annotates a logical array; MessagePack keeps its bytes)
+            end
             got = loadmsgpack(savemsgpack('', x, 'PackedArray', packed));
             if (packed && (isnumeric(ref) || islogical(ref)))
                 % (packed: an array keeps the type savebj chose, an N-D array its class)

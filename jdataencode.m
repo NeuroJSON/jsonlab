@@ -384,13 +384,13 @@ if (opt.usearrayshape && ndims(item) == 2 && ~isvector(item))
         newitem.(opt.N_ArrayData) = item(tril(true(size(item)))).';
     elseif (lband == 0) % upper band
         newitem.(opt.N_ArrayShape) = {'upperband', uband};
-        newitem.(opt.N_ArrayData) = spdiags(item.', -uband:lband).';
+        [newitem.(opt.N_ArrayData), newitem.(opt.N_ArrayZipSize)] = bandrows_(item, uband, 0);
     elseif (uband == 0) % lower band
         newitem.(opt.N_ArrayShape) = {sprintf('lower%sband', symmtag), lband};
-        newitem.(opt.N_ArrayData) = spdiags(item.', -uband:lband).';
+        [newitem.(opt.N_ArrayData), newitem.(opt.N_ArrayZipSize)] = bandrows_(item, 0, lband);
     elseif (uband < size(item, 2) - 1 || lband < size(item, 1) - 1) % band
         newitem.(opt.N_ArrayShape) = {'band', uband, lband};
-        newitem.(opt.N_ArrayData) = spdiags(item.', -uband:lband).';
+        [newitem.(opt.N_ArrayData), newitem.(opt.N_ArrayZipSize)] = bandrows_(item, uband, lband);
     elseif (all(toeplitz(item(:, 1), item(1, :)) == item))  % Toeplitz matrix
         newitem.(opt.N_ArrayShape) = 'toeplitz';
         newitem.(opt.N_ArrayZipSize) = [2, max(size(item))];
@@ -484,7 +484,10 @@ else
     end
 end
 
-if (opt.usearrayzipsize == 0 && isfield(newitem, opt.N_ArrayZipSize))
+% (a chunked array keeps _ArrayZipSize_: its tiles are cut from that shape, and the chunk
+% extension requires it)
+willchunk = ~isempty(zipmethod) && numel(item) > minsize && opt.formatversion >= 4 && ~isempty(opt.arraychunks);
+if (opt.usearrayzipsize == 0 && isfield(newitem, opt.N_ArrayZipSize) && ~willchunk)
     data = newitem.(opt.N_ArrayData);
     data = reshape(data, fliplr(newitem.(opt.N_ArrayZipSize)));
     newitem.(opt.N_ArrayData) = permute(data, ndims(data):-1:1);
@@ -529,9 +532,7 @@ if (~isempty(zipmethod) && numel(item) > minsize)
                 endidx = min(ci * chunklen, nelem);
                 chunk = arrdata(startidx:endidx);
                 zipchunks{ci} = compfun(typecast(chunk, 'uint8'), encodeparam{:});
-                if (opt.base64)
-                    zipchunks{ci} = char(base64encode(zipchunks{ci}));
-                end
+                zipchunks{ci} = jsontext_(zipchunks{ci}, zipmethod, opt);
             end
             newitem.(opt.N_ArrayChunks) = [chunklen];
             if (~isfield(newitem, opt.N_ArrayZipSize))
@@ -550,6 +551,9 @@ if (~isempty(zipmethod) && numel(item) > minsize)
                 % chunkshape is in original _ArraySize_ order; flip to get permuted-space chunks.
                 origsize = fliplr(size(item));     % original _ArraySize_ dimension order
                 ndim = numel(origsize);
+                % (entries beyond the array's dimensions are its trailing singletons: dropped, as
+                % _ArrayChunks_ may not be longer than _ArraySize_)
+                chunkshape = chunkshape(1:min(end, ndim));
                 chunkshape(end + 1:ndim) = origsize(numel(chunkshape) + 1:end);
                 chunkshape = min(chunkshape, origsize);   % clamp against original dims
                 chunkshape_perm = fliplr(chunkshape);     % chunk shape in permuted space
@@ -573,9 +577,7 @@ if (~isempty(zipmethod) && numel(item) > minsize)
                         laargs = labelacargs_(islabelac, chunk, size(chunk, 1), size(chunk, 2));
                         zipchunks{ci} = compfun(typecast(chunk(:)', 'uint8'), encodeparam{:}, laargs{:});
                     end
-                    if (opt.base64)
-                        zipchunks{ci} = char(base64encode(zipchunks{ci}));
-                    end
+                    zipchunks{ci} = jsontext_(zipchunks{ci}, zipmethod, opt);
                 end
                 newitem.(opt.N_ArrayChunks) = chunkshape;   % stored in original _ArraySize_ order
                 if (~isreal(item))
@@ -589,6 +591,7 @@ if (~isempty(zipmethod) && numel(item) > minsize)
                 % _ArrayChunks_ is in _ArrayZipSize_ coordinate space.
                 procsize = double(newitem.(opt.N_ArrayZipSize));  % e.g. [3,K] for sparse
                 ndim = numel(procsize);
+                chunkshape = chunkshape(1:min(end, ndim));
                 chunkshape(end + 1:ndim) = procsize(numel(chunkshape) + 1:end);
                 chunkshape = min(chunkshape, procsize);
                 nchunks_nd = ceil(procsize ./ chunkshape);
@@ -607,9 +610,7 @@ if (~isempty(zipmethod) && numel(item) > minsize)
                     end
                     chunk = procdata(ranges{:});
                     zipchunks{ci} = compfun(typecast(chunk(:)', 'uint8'), encodeparam{:});
-                    if (opt.base64)
-                        zipchunks{ci} = char(base64encode(zipchunks{ci}));
-                    end
+                    zipchunks{ci} = jsontext_(zipchunks{ci}, zipmethod, opt);
                 end
                 newitem.(opt.N_ArrayChunks) = chunkshape;
                 % _ArrayZipSize_ was already set by the sparse/shaped encoding path; keep it.
@@ -629,9 +630,7 @@ if (~isempty(zipmethod) && numel(item) > minsize)
         laargs = labelacargs_(islabelac, newitem.(opt.N_ArrayData), lasz(end), lasz(end - 1));
         newitem.(opt.N_ArrayZipData) = compfun(typecast(rowmajor(newitem.(opt.N_ArrayData)), 'uint8'), encodeparam{:}, laargs{:});
         newitem = rmfield(newitem, opt.N_ArrayData);
-        if (opt.base64)
-            newitem.(opt.N_ArrayZipData) = char(base64encode(newitem.(opt.N_ArrayZipData)));
-        end
+        newitem.(opt.N_ArrayZipData) = jsontext_(newitem.(opt.N_ArrayZipData), zipmethod, opt);
     end
 end
 
@@ -716,6 +715,36 @@ catch
 end
 
 %% -------------------------------------------------------------------------
+function z = jsontext_(z, zipmethod, opt)
+% a compressed payload as JSON stores it: the Base64 text of the bytes, unless the codec's
+% output is text already ("base64": stored as the string directly); bytes in binary JData
+if (~opt.base64)
+    return
+end
+if (strcmpi(zipmethod, 'base64'))
+    z = char(reshape(z, 1, []));
+else
+    z = char(base64encode(z));
+end
+
+%% -------------------------------------------------------------------------
+
+function [rows, zipsize] = bandrows_(item, uband, lband)
+% the band of a matrix in the spec's (LAPACK) storage: one row per diagonal, from the top
+% super-diagonal down to the bottom sub-diagonal, each element in the column it has in the
+% matrix (super-diagonals padded at the front, sub-diagonals at the end), max(size) wide
+[m, n] = size(item);
+w = max(m, n);
+kd = uband:-1:-lband;                   % the diagonal of each row: column - row
+rows = zeros(numel(kd), w, class(item));
+for r = 1:numel(kd)
+    j = max(1, 1 + kd(r)):min(n, m + kd(r));
+    rows(r, j) = item(sub2ind([m, n], j - kd(r), j));
+end
+zipsize = size(rows);
+
+%% -------------------------------------------------------------------------
+
 function newitem = any2jd(item, opt)
 try
     newitem.(opt.N_DataInfo) = struct('MATLABObjectClass', class(item), 'MATLABObjectSize', size(item));
