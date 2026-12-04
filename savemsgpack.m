@@ -96,11 +96,20 @@ o.swap = (endian == 'L');               % MessagePack is big-endian
 o.zip = jsonopt('Compression', 'zlib', opt);
 o.zipsize = jsonopt('CompressArraySize', 300, opt);
 if (~isempty(o.zip))
-    if (~isempty(regexp(o.zip, '^blosc2', 'once')))
-        error('savemsgpack: Compression %s is not supported', o.zip);
+    % (a name, or a list of several codecs: applied from the last to the first)
+    names = o.zip;
+    if (ischar(names) || isa(names, 'string'))
+        names = cellstr(names);
     end
-    o.zipfun = str2func([o.zip 'encode']);
-    o.zipname = o.zip;
+    names = cellfun(@(m) lower(char(m)), reshape(names, 1, []), 'UniformOutput', false);
+    if (any(~cellfun(@isempty, regexp(names, '^blosc2', 'once'))))
+        error('savemsgpack: Compression %s is not supported', strjoin(names, ','));
+    end
+    if (any(ismember(names(1:end - 1), {'labelac', 'slabelac'})))
+        error('labelac and slabelac can only be the first codec applied (the last in the list)');
+    end
+    o.zipfun = @(z, varargin) mp_zipchain(z, names, varargin{:});
+    o.zipname = names;
 end
 
 % jdataencode for what MessagePack has no form for (complex, sparse, N-D arrays, tables, other
@@ -423,7 +432,7 @@ if (islogical(x))
 else
     data = permute(x, ndims(x):-1:1);
 end
-if (ismember(o.zipname, {'labelac', 'slabelac'}))
+if (ismember(o.zipname{end}, {'labelac', 'slabelac'}))
     % labels: the element size and the two fastest dimensions (data is row-major now)
     z = o.zipfun(typecast(data(:)', 'uint8'), numel(typecast(cast(0, class(data)), 'uint8')), size(data, 1), size(data, 2));
 else
@@ -434,8 +443,34 @@ o.zip = '';                             % (its small arrays are not compressed a
 b = [uint8(133), mp_str('_ArrayType_', o), mp_str(class(x), o), ...
      mp_str('_ArraySize_', o), mp_numeric(size(x), o), ...
      mp_str('_ArrayZipSize_', o), mp_numeric([1, numel(x)], o), ...
-     mp_str('_ArrayZipType_', o), mp_str(o.zipname, o), ...
+     mp_str('_ArrayZipType_', o), mp_ziptype(o.zipname, o), ...
      mp_str('_ArrayZipData_', o), mp_numeric(z, setfield(o, 'packed', false))];
+
+%% =========================================================================
+function b = mp_ziptype(names, o)
+% _ArrayZipType_: the codec's name, or the array of several
+if (numel(names) == 1)
+    b = mp_str(names{1}, o);
+    return
+end
+b = mp_header(numel(names), 144, 220, 15);
+for k = 1:numel(names)
+    b = [b, mp_str(names{k}, o)]; %#ok<AGROW>
+end
+
+%% =========================================================================
+function z = mp_zipchain(z, names, varargin)
+% bytes through the codecs, from the last in the list to the first (varargin: a label codec's
+% arguments, when it is the last)
+z = reshape(uint8(z), 1, []);
+for k = numel(names):-1:1
+    if (k == numel(names))
+        z = feval([names{k} 'encode'], z, varargin{:});
+    else
+        z = feval([names{k} 'encode'], z);
+    end
+    z = reshape(uint8(z), 1, []);
+end
 
 %% =========================================================================
 function b = mp_nest(nums, w, dims)

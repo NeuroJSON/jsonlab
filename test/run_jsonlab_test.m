@@ -5715,6 +5715,54 @@ if (ismember('specfix', tests))
     js = savejson('', [1 2], 'Compression', 'base64', 'CompressArraySize', 0, 'compact', 1);
     test_jsonlab('base64 codec is Base64 once in JSON', @savejson, strcmp(js, '{"_ArrayType_":"double","_ArraySize_":[1,2],"_ArrayZipSize_":[1,2],"_ArrayZipType_":"base64","_ArrayZipData_":"AAAAAAAA8D8AAAAAAAAAQA=="}') && ...
                  isequal(loadjson(js), [1 2]), '[true]', 'compact', 1);
+    % several codecs: applied from the last in the list to the first; JSON stores the text of a
+    % last-applied base64 codec as the string
+    x = reshape(1:60, 3, 4, 5);
+    lab = uint8(mod(reshape(0:59, 3, 4, 5), 3));
+    ok = true;
+    for zz = {{'base64', 'zlib'}, {'zlib', 'base64'}, {'zlib', 'labelac'}, {'lzma', 'zstd'}}
+        js = savejson('', struct('x', x, 'lab', lab), 'Compression', zz{1}, 'CompressArraySize', 0);
+        y = loadjson(js);
+        w = loadbj(savebj('', struct('x', x, 'lab', lab), 'Compression', zz{1}, 'CompressArraySize', 0));
+        v = loadjson(savejson('', x, 'Compression', zz{1}, 'CompressArraySize', 0, 'ArrayChunks', [2 2]));
+        ok = ok && isequal(y.x, x) && isequal(y.lab, lab) && isequal(w.x, x) && isequal(w.lab, lab) && isequal(v, x);
+    end
+    test_jsonlab('several codecs round trip', @savejson, ok, '[true]', 'compact', 1);
+    js = savejson('', [1 2], 'Compression', {'base64', 'zlib'}, 'CompressArraySize', 0, 'compact', 1);
+    test_jsonlab('several codecs: the list and Base64 once', @savejson, ~isempty(strfind(js, '"_ArrayZipType_":["base64","zlib"]')) && ...
+                 ~isempty(strfind(js, '"_ArrayZipData_":"eJ')), '[true]', 'compact', 1);
+    try
+        savejson('', lab, 'Compression', {'labelac', 'zlib'}, 'CompressArraySize', 0);
+        ok = false;
+    catch
+        ok = true;
+    end
+    test_jsonlab('a label codec only applied first', @savejson, ok, '[true]', 'compact', 1);
+    % ArrayShuffle: the payload's bytes regrouped by their position in each element
+    x = reshape(1:24, 2, 3, 4) + 0.5;
+    js = savejson('', x, 'Compression', 'identity', 'CompressArraySize', 0, 'ArrayShuffle', -1, 'compact', 1);
+    raw = typecast(reshape(permute(x, 3:-1:1), 1, []), 'uint8');
+    test_jsonlab('ArrayShuffle by the element size', @savejson, ~isempty(strfind(js, '"_ArrayShuffle_":8')) && ...
+                 ~isempty(strfind(js, char(base64encode(reshape(reshape(raw, 8, []).', 1, []))))) && isequal(loadjson(js), x), '[true]', 'compact', 1);
+    ok = true;
+    for sh = {3, 8}
+        for ch = {[], [2 2], 7}
+            ok = ok && isequal(loadbj(savebj('', x, 'Compression', 'zlib', 'CompressArraySize', 0, 'ArrayShuffle', sh{1}, 'ArrayChunks', ch{1})), x);
+        end
+    end
+    test_jsonlab('ArrayShuffle with chunks', @savejson, ok, '[true]', 'compact', 1);
+    % jdatadecode without the Base64 option: a text payload is Base64, bytes are raw
+    v = struct('c', complex(rand(5), rand(5)), 's', sparse(eye(20)), 'i', int16(magic(4)), 'l', rand(3) > 0.5);
+    ok = true;
+    for b64 = 0:1
+        e = jdataencode(v, 'Compression', 'zlib', 'CompressArraySize', 0, 'Base64', b64);
+        ok = ok && isequal(jdatadecode(e), v) && isequal(jdatadecode(e, 'Base64', 1), v) && ischar(e.c.(encodevarname('_ArrayZipData_'))) == b64;
+    end
+    e = jdataencode(v, 'Compression', {'base64', 'zlib'}, 'CompressArraySize', 0);
+    ok = ok && isequal(jdatadecode(e), v);
+    e = jdataencode(v, 'Compression', 'zlib', 'CompressArraySize', 0, 'Base64', 1, 'ArrayChunks', 7);
+    ok = ok && isequal(jdatadecode(e), v);
+    test_jsonlab('jdatadecode text payloads without Base64', @savejson, ok, '[true]', 'compact', 1);
     % _ByteStream_ in BJData: [$B#n
     mm = containers.Map();
     mm('_ByteStream_') = uint8([0 1 255]);
@@ -5729,7 +5777,7 @@ if (ismember('specfix', tests))
     test_jsonlab('non-square lower matrix round trip', @savejson, isequal(loadjson(savejson('', [1 0; 2 3; 4 5], 'UseArrayShape', 1)), [1 0; 2 3; 4 5]), '[true]', 'compact', 1);
     x = loadbj(savebj('', sparse([0 1; 2 0]), 'Compression', 'zlib', 'CompressArraySize', 0, 'ArrayChunks', [1 1 1]));
     test_jsonlab('ArrayChunks longer than a sparse array''s dims', @savejson, isequal(x, sparse([0 1; 2 0])), '[true]', 'compact', 1);
-    clear zip sp cx e z v lg x st js mm names ok bsl u8 bj mmv_a mmv_b ext fn u a y ii jj;
+    clear zip sp cx e z v lg x st js mm names ok bsl u8 bj mmv_a mmv_b ext fn u a y ii jj w zz lab raw sh ch;
 end
 
 if (ismember('msgpack', tests))

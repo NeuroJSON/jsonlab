@@ -50,7 +50,9 @@ function jdata = jdataencode(data, varargin)
 %         MapAsStruct: [0|1] if set to 1, convert containers.Map into
 %                  struct; otherwise, keep it as map
 %         DateTime: [1|0] if set to 1, convert datetime to string
-%         Compression: ['zlib'|'gzip','lzma','lz4','lz4hc'] - use zlib method
+%         Compression: ['zlib'|'gzip','lzma','lzip','lz4','lz4hc','zstd','base64','identity',
+%                  'labelac','slabelac', blosc2...], or a cell of names (several codecs, applied
+%                  from the last to the first) - use zlib method
 %                  to compress data array
 %         CompressArraySize: [300|int]: only to compress an array if the
 %                  total element count is larger than this number.
@@ -63,6 +65,11 @@ function jdata = jdataencode(data, varargin)
 %                  range/identity/zero, _ArrayCoords_, _ArrayUnits_,
 %                  _ArrayFillValue_, _TableIndex_, _TableSortOrder_,
 %                  _EnumKey_/_EnumValue_ (categorical), _ArrayChunks_.
+%         ArrayShuffle: [0|-1|N] when Compression is also set, regroup the bytes of the
+%                  payload by their position in each element before compressing (_ArrayShuffle_,
+%                  which often compresses numbers better): -1 by the element size, N by N
+%                  bytes; 0 (default) none. Not with labelac/slabelac (nor blosc2, which
+%                  shuffles on its own)
 %         ArrayChunks: [[]|int|shape|'auto'] when Compression is also set,
 %                  compress in chunks (FormatVersion>=4 only; _ArrayZipData_
 %                  then becomes a cell array of payloads): a positive integer
@@ -113,6 +120,7 @@ opt.usearrayshape = jsonopt('UseArrayShape', 0, opt) && exist('bandwidth');
 opt.annotatearray = jsonopt('AnnotateArray', 0, opt);
 opt.datetime = jsonopt('DateTime', 1, opt);
 opt.arraychunks = jsonopt('ArrayChunks', [], opt);
+opt.arrayshuffle = jsonopt('ArrayShuffle', 0, opt);
 
 % Performance optimization: pre-compute prefixed field names to avoid
 % repeated string concatenation in hot loops
@@ -138,6 +146,7 @@ opt.N_ArrayCoords = [opt.prefix '_ArrayCoords_'];
 opt.N_ArrayUnits = [opt.prefix '_ArrayUnits_'];
 opt.N_ArrayFillValue = [opt.prefix '_ArrayFillValue_'];
 opt.N_ArrayChunks = [opt.prefix '_ArrayChunks_'];
+opt.N_ArrayShuffle = [opt.prefix '_ArrayShuffle_'];
 opt.N_TableIndex = [opt.prefix '_TableIndex_'];
 opt.N_TableSortOrder = [opt.prefix '_TableSortOrder_'];
 opt.N_DataSchema = [opt.prefix '_DataSchema_'];
@@ -496,16 +505,44 @@ end
 
 if (~isempty(zipmethod) && numel(item) > minsize)
     encodeparam = {};
-    if (~isempty(regexp(zipmethod, '^blosc2', 'once')))
-        compfun = @blosc2encode;
-        encodeparam = {zipmethod, 'nthread', jsonopt('nthread', 1, opt), ...
-                       'shuffle', jsonopt('shuffle', 1, opt), ...
+    zipmethods = zipmethods_(zipmethod);
+    blosc2param = {};
+    if (any(~cellfun(@isempty, regexp(zipmethods, '^blosc2', 'once'))))
+        blosc2param = {'nthread', jsonopt('nthread', 1, opt), 'shuffle', jsonopt('shuffle', 1, opt), ...
                        'typesize', jsonopt('typesize', length(typecast(item(1), 'uint8')), opt)};
-    else
-        compfun = str2func([zipmethod 'encode']);
     end
-    islabelac = any(strcmpi(zipmethod, {'labelac', 'slabelac'}));   % (labels: the shape goes with the bytes)
-    newitem.(opt.N_ArrayZipType) = lower(zipmethod);
+    if (numel(zipmethods) > 1)
+        % several codecs: applied from the last (right-most) to the first; a label codec, which
+        % needs the array's shape, only as the first one applied
+        if (any(ismember(zipmethods(1:end - 1), {'labelac', 'slabelac'})) || any(~cellfun(@isempty, regexp(zipmethods(1:end - 1), '^blosc2', 'once'))))
+            error('labelac, slabelac and blosc2 can only be the first codec applied (the last in the list)');
+        end
+        compfun = @(b, varargin) zipencchain_(b, zipmethods, blosc2param, varargin{:});
+        zipmethod = zipmethods{1};          % (the last applied: whether JSON adds its Base64)
+        newitem.(opt.N_ArrayZipType) = zipmethods;
+    else
+        zipmethod = zipmethods{1};
+        if (~isempty(regexp(zipmethod, '^blosc2', 'once')))
+            compfun = @blosc2encode;
+            encodeparam = [{zipmethod}, blosc2param];
+        else
+            compfun = str2func([zipmethod 'encode']);
+        end
+        newitem.(opt.N_ArrayZipType) = zipmethod;
+    end
+    islabelac = any(strcmpi(zipmethods{end}, {'labelac', 'slabelac'}));   % (labels: the shape goes with the bytes)
+    % _ArrayShuffle_: each payload's bytes regrouped by their position in an element before the
+    % codecs (not for labels, nor blosc2, which shuffles itself); a payload whose size is no
+    % multiple of the width is left as it is, as readers expect
+    nshuffle = double(opt.arrayshuffle);
+    if (nshuffle < 0)
+        nshuffle = numel(typecast(cast(0, class(item)), 'uint8'));
+    end
+    if (nshuffle > 1 && ~islabelac && isempty(regexp(zipmethods{end}, '^blosc2', 'once')))
+        newitem.(opt.N_ArrayShuffle) = nshuffle;
+        compfun0 = compfun;
+        compfun = @(b, varargin) compfun0(shuffle_(b, nshuffle), varargin{:});
+    end
     chunkspec = opt.arraychunks;
     if (ischar(chunkspec) || isa(chunkspec, 'string'))
         if (~strcmpi(char(chunkspec), 'auto'))
@@ -715,6 +752,50 @@ catch
 end
 
 %% -------------------------------------------------------------------------
+function methods = zipmethods_(zipmethod)
+% the Compression option as a list of codec names (lower case): a name, a cell of names, or
+% a string array
+if (isa(zipmethod, 'string'))
+    zipmethod = cellstr(zipmethod);
+end
+if (ischar(zipmethod))
+    zipmethod = {zipmethod};
+end
+methods = cellfun(@(m) lower(char(m)), reshape(zipmethod, 1, []), 'UniformOutput', false);
+if (isempty(methods))
+    error('Compression must name at least one codec');
+end
+
+%% -------------------------------------------------------------------------
+
+function z = zipencchain_(z, methods, blosc2param, varargin)
+% the bytes through several codecs, from the last (right-most) in the list to the first;
+% varargin: the label codec's arguments (it is the last in the list)
+z = reshape(uint8(z), 1, []);
+for k = numel(methods):-1:1
+    m = methods{k};
+    if (~isempty(regexp(m, '^blosc2', 'once')))
+        z = blosc2encode(z, m, blosc2param{:});
+    elseif (k == numel(methods) && any(strcmp(m, {'labelac', 'slabelac'})))
+        z = feval([m 'encode'], z, varargin{:});
+    else
+        z = feval([m 'encode'], z);
+    end
+    z = reshape(uint8(z), 1, []);
+end
+
+%% -------------------------------------------------------------------------
+
+function b = shuffle_(b, w)
+% bytes regrouped by their position in each w-byte element (_ArrayShuffle_): all first bytes,
+% then all second bytes, ...; left as they are when their count is no multiple of w
+b = reshape(uint8(b), 1, []);
+if (w > 1 && mod(numel(b), w) == 0)
+    b = reshape(reshape(b, w, []).', 1, []);
+end
+
+%% -------------------------------------------------------------------------
+
 function z = jsontext_(z, zipmethod, opt)
 % a compressed payload as JSON stores it: the Base64 text of the bytes, unless the codec's
 % output is text already ("base64": stored as the string directly); bytes in binary JData

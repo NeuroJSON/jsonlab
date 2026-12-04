@@ -77,7 +77,9 @@ function output = savebj(rootname, obj, varargin)
 %                         back to the string form
 %          Compression  'zlib', 'gzip', 'lzma', 'lzip', 'lz4', 'lz4hc', 'zstd', 'labelac' or 'slabelac'
 %                         (label arrays: segmentations, masks; experimental), 'base64'
-%                         (Base64 text as the codec) or 'identity' (the bytes as they are): specify array
+%                         (Base64 text as the codec) or 'identity' (the bytes as they are), or a
+%                         cell of these names (several codecs, applied from the last to the
+%                         first): specify array
 %                         compression method. The
 %                         data compression only applicable to numerical arrays
 %                         in 3D or higher dimensions, or when ArrayToStruct
@@ -287,9 +289,24 @@ end
 
 dozip = opt.compression;
 if (~isempty(dozip))
-    if (~ismember(dozip, {'zlib', 'gzip', 'lzma', 'lzip', 'lz4', 'lz4hc', 'zstd', 'labelac', 'slabelac', 'base64', 'identity'}) && isempty(regexp(dozip, '^blosc2', 'once')))
-        error('compression method "%s" is not supported', dozip);
+    % (a name, or a list of them: several codecs, the last in the list applied first)
+    names = dozip;
+    if (ischar(names) || isa(names, 'string'))
+        names = cellstr(names);
     end
+    names = cellfun(@(m) lower(char(m)), reshape(names, 1, []), 'UniformOutput', false);
+    for k = 1:numel(names)
+        if (~ismember(names{k}, {'zlib', 'gzip', 'lzma', 'lzip', 'lz4', 'lz4hc', 'zstd', 'labelac', 'slabelac', 'base64', 'identity'}) && ...
+            ~strncmp(names{k}, 'blosc2', 6))
+            error('compression method "%s" is not supported', names{k});
+        end
+    end
+    % normalized once: a lower-case name (one codec), or a row of them
+    if (numel(names) == 1)
+        names = names{1};
+    end
+    opt.compression = names;
+    dozip = names;
 end
 
 rootisarray = 0;
@@ -1334,6 +1351,74 @@ parts{partIdx} = Amarker{2};
 txt = [parts{1:partIdx}];
 
 %% -------------------------------------------------------------------------
+function txt = ziptypebj_(dozip, level, opt)
+% _ArrayZipType_: the codec's name, or the list of several
+if (iscell(dozip) && numel(dozip) > 1)
+    txt = cell2ubjson('', cellfun(@(m) lower(char(m)), reshape(dozip, 1, []), 'UniformOutput', false), level, opt);
+else
+    if (iscell(dozip))
+        dozip = dozip{1};
+    end
+    txt = S_(lower(char(dozip)), opt);
+end
+
+%% -------------------------------------------------------------------------
+function [compfun, encodeparam] = zipcodec_(dozip, fulldata, opt)
+% the compressing function (and its arguments) of a Compression option: one codec, or several
+% (a list: applied from the last to the first; a label codec only as the first applied)
+encodeparam = {};
+if (ischar(dozip) && ~strncmp(dozip, 'blosc2', 6))
+    compfun = str2func([dozip 'encode']);   % one codec (the common case)
+    return
+end
+names = dozip;
+if (ischar(names) || isa(names, 'string'))
+    names = cellstr(names);
+end
+names = cellfun(@(m) lower(char(m)), reshape(names, 1, []), 'UniformOutput', false);
+blosc2param = {};
+if (any(~cellfun(@isempty, regexp(names, '^blosc2', 'once'))))
+    blosc2param = {'nthread', jsonopt('nthread', 1, opt), 'shuffle', jsonopt('shuffle', 1, opt), ...
+                   'typesize', jsonopt('typesize', length(typecast(fulldata(1), 'uint8')), opt)};
+end
+encodeparam = {};
+if (numel(names) > 1)
+    if (any(ismember(names(1:end - 1), {'labelac', 'slabelac'})) || any(~cellfun(@isempty, regexp(names(1:end - 1), '^blosc2', 'once'))))
+        error('labelac, slabelac and blosc2 can only be the first codec applied (the last in the list)');
+    end
+    compfun = @(b, varargin) zipchain_(b, names, blosc2param, varargin{:});
+elseif (~isempty(regexp(names{1}, '^blosc2', 'once')))
+    compfun = @blosc2encode;
+    encodeparam = [names(1), blosc2param];
+else
+    compfun = str2func([names{1} 'encode']);
+end
+
+%% -------------------------------------------------------------------------
+function z = zipchain_(z, names, blosc2param, varargin)
+% bytes through several codecs, from the last in the list to the first (varargin: the label
+% codec's arguments, when it is the last)
+z = reshape(uint8(z), 1, []);
+for k = numel(names):-1:1
+    if (~isempty(regexp(names{k}, '^blosc2', 'once')))
+        z = blosc2encode(z, names{k}, blosc2param{:});
+    elseif (k == numel(names) && any(strcmp(names{k}, {'labelac', 'slabelac'})))
+        z = feval([names{k} 'encode'], z, varargin{:});
+    else
+        z = feval([names{k} 'encode'], z);
+    end
+    z = reshape(uint8(z), 1, []);
+end
+
+%% -------------------------------------------------------------------------
+function tf = islabelzip_(dozip)
+% whether the codec applied first (the last of a list) is a label codec
+if (iscell(dozip))
+    dozip = dozip{end};
+end
+tf = any(strcmpi(char(dozip), {'labelac', 'slabelac'}));
+
+%% -------------------------------------------------------------------------
 function txt = mat2ubjson(name, item, level, opt)
 if (~isnumeric(item) && ~islogical(item) && ~ischar(item))
     error('input is not an array');
@@ -1409,9 +1494,9 @@ if (issparse(item))
     if (~isempty(dozip) && numel(data * 2) > zipsize)
         cid = I_(uint32(max(size(fulldata))), opt);
         txt = [txt, N_('_ArrayZipSize_', opt), I_a(size(fulldata), cid(1), opt)];
-        txt = [txt, N_('_ArrayZipType_', opt), S_(dozip, opt)];
-        compfun = str2func([dozip 'encode']);
-        txt = [txt, N_('_ArrayZipData_', opt), I_a(compfun(typecast(fulldata(:), 'uint8')), Imarker(1), opt)];
+        txt = [txt, N_('_ArrayZipType_', opt), ziptypebj_(dozip, level, opt)];
+        [compfun, encodeparam] = zipcodec_(dozip, fulldata, opt);
+        txt = [txt, N_('_ArrayZipData_', opt), I_a(compfun(typecast(fulldata(:), 'uint8'), encodeparam{:}), Imarker(1), opt)];
         childcount = childcount + 3;
     else
         if (ismsgpack)
@@ -1440,15 +1525,9 @@ else
         end
         cid = I_(uint32(max(size(fulldata))), opt);
         txt = [txt, N_('_ArrayZipSize_', opt), I_a(size(fulldata), cid(1), opt)];
-        txt = [txt, N_('_ArrayZipType_', opt), S_(dozip, opt)];
-        if (~isempty(regexp(dozip, '^blosc2', 'once')))
-            compfun = @blosc2encode;
-            encodeparam = {dozip, 'nthread', jsonopt('nthread', 1, opt), 'shuffle', jsonopt('shuffle', 1, opt), 'typesize', jsonopt('typesize', length(typecast(fulldata(1), 'uint8')), opt)};
-        else
-            compfun = str2func([dozip 'encode']);
-            encodeparam = {};
-        end
-        if (ismember(dozip, {'labelac', 'slabelac'}))
+        txt = [txt, N_('_ArrayZipType_', opt), ziptypebj_(dozip, level, opt)];
+        [compfun, encodeparam] = zipcodec_(dozip, fulldata, opt);
+        if (islabelzip_(dozip))
             % labels: the element size and the two fastest dimensions (item is row-major now)
             encodeparam = {length(typecast(fulldata(1), 'uint8')), size(item, 1) * isreal(item) + numel(item) * ~isreal(item), size(item, 2) * isreal(item) + ~isreal(item)};
         end

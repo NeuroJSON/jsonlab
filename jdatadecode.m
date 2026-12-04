@@ -27,10 +27,9 @@ function [newdata, opt] = jdatadecode(data, varargin)
 %           The supported options include
 %               Recursive: [1|0] if set to 1, will apply the conversion to
 %                            every child; 0 to disable
-%               Base64: [0|1] if set to 1, _ArrayZipData_ is assumed to
-%                         be encoded with base64 format and need to be
-%                         decoded first. This is needed for JSON but not
-%                         UBJSON data
+%               Base64: [0|1] kept for compatibility: a _ArrayZipData_
+%                         stored as text (JSON) is always taken as Base64
+%                         and decoded first, bytes (BJData) never are
 %               Prefix: ['x0x5F'|'x'] for JData files loaded via loadjson/loadubjson, the
 %                         default JData keyword prefix is 'x0x5F'; if the
 %                         json file is loaded using matlab2018's
@@ -164,7 +163,6 @@ end
 fn = fieldnames(data);
 len = length(data);
 prefix = opt.prefix_;
-needbase64 = opt.needbase64_;
 format = opt.format_;
 
 % Check for alternate prefix
@@ -297,9 +295,27 @@ if (isfield(data, N_ArrayType) && (isfield(data, N_ArrayData) || (isfield(data, 
             if (isfield(data, N_ArrayZipType))
                 zipmethod = data(j).(N_ArrayZipType);
             end
-            if (ismember(zipmethod, {'zlib', 'gzip', 'lzma', 'lzip', 'lz4', 'lz4hc', 'zstd', 'base64', 'identity', 'labelac', 'slabelac'}) || ~isempty(regexp(zipmethod, '^blosc2', 'once')))
+            % several codecs (a list): decoded from the first (left-most) to the last
+            knownzip = {'zlib', 'gzip', 'lzma', 'lzip', 'lz4', 'lz4hc', 'zstd', 'base64', 'identity', 'labelac', 'slabelac'};
+            if (ischar(zipmethod))
+                % one codec (the common case): no list to build
+                zipmethod = lower(zipmethod);
+                zipmethods = {zipmethod};
+                if (~(ismember(zipmethod, knownzip) || strncmp(zipmethod, 'blosc2', 6)))
+                    zipmethod = 'unknown';
+                end
+            else
+                zipmethods = cellfun(@(m) lower(char(m)), reshape(cellstr(zipmethod), 1, []), 'UniformOutput', false);
+                zipmethod = 'unknown';
+                if (~isempty(zipmethods) && all(ismember(zipmethods, knownzip) | strncmp(zipmethods, 'blosc2', 6)))
+                    zipmethod = zipmethods{1};  % (the last applied: whether JSON added its Base64)
+                end
+            end
+            if (~strcmp(zipmethod, 'unknown'))
                 decodeparam = {};
-                if (~isempty(regexp(zipmethod, '^blosc2', 'once')))
+                if (numel(zipmethods) > 1)
+                    decompfun = @(blob, varargin) zipdecchain_(blob, zipmethods);
+                elseif (~isempty(regexp(zipmethod, '^blosc2', 'once')))
                     decompfun = @blosc2decode;
                     decodeparam = {zipmethod};
                 else
@@ -335,8 +351,12 @@ if (isfield(data, N_ArrayType) && (isfield(data, N_ArrayData) || (isfield(data, 
                 end
                 swapend = isfield(data, N_ArrayZipEndian) && ~isempty(data(j).(N_ArrayZipEndian)) && ...
                     strcmpi(char(data(j).(N_ArrayZipEndian)), 'big') ~= bigendian_();
-                unb64 = needbase64 && ~strcmp(zipmethod, 'base64');
                 zipdata = data(j).(N_ArrayZipData);
+                % Base64: a payload stored as text (JSON) is the Base64 of its bytes, bytes
+                % (BJData) are raw, whatever the Base64 option says (a first "base64" codec's
+                % text is stored as it is); chunk tiles are told apart one by one
+                unb64 = ~strcmp(zipmethod, 'base64') && (ischar(zipdata) || isa(zipdata, 'string'));
+                unb64tile = ~strcmp(zipmethod, 'base64');
                 if (isfield(data, N_ArrayChunks) && (iscell(zipdata) || ((isnumeric(zipdata) || islogical(zipdata)) && ~isa(zipdata, 'uint8'))))
                     % (a list of raw or constant tiles alone may have been read as a numeric array)
                     chunks_cell = zipdata;
@@ -347,7 +367,7 @@ if (isfield(data, N_ArrayType) && (isfield(data, N_ArrayData) || (isfield(data, 
                         fillval = data(j).(N_ArrayFillValue);
                     end
                     tilefun = @(elem, n, nre) chunktile_(elem, n, nre, arraytype, decompfun, decodeparam, ...
-                                                         unb64, fillval, swapend);
+                                                         unb64tile, fillval, swapend);
                     if (numel(chunkshape) == 1)
                         % 1-D chunked decode: concatenate flat byte buffers
                         nchunks = ceil(prod(double(dims)) / chunkshape);
@@ -467,10 +487,10 @@ if (isfield(data, N_ArrayType) && (isfield(data, N_ArrayData) || (isfield(data, 
                 else
                     blob = data(j).(N_ArrayZipData);
                     if (unb64)
-                        blob = base64decode(blob);
+                        blob = base64decode(char(blob));
                     end
                     blob = decompfun(blob, decodeparam{:});
-                    if (strcmp(zipmethod, 'base64') && ischar(data(j).(N_ArrayZipData)))
+                    if (numel(zipmethods) == 1 && strcmp(zipmethod, 'base64') && ischar(data(j).(N_ArrayZipData)))
                         % "base64" in JSON: the codec's Base64 text stored as the string; one
                         % encoded once more (as JSON's text of binary data, by earlier jdai) too
                         blob = rebase64_(blob, prod(double(dims)), arraytype);
@@ -1212,6 +1232,22 @@ else
 end
 if (swapend)
     raw = swapbytes(raw);   % (reversed again with the compressed tiles, which hold the stored order)
+end
+end
+
+%% -------------------------------------------------------------------------
+
+function blob = zipdecchain_(blob, methods)
+% the bytes of a payload compressed by several codecs: decoded from the first (left-most) in
+% the list to the last
+for k = 1:numel(methods)
+    m = methods{k};
+    if (~isempty(regexp(m, '^blosc2', 'once')))
+        blob = blosc2decode(blob, m);
+    else
+        blob = feval([m 'decode'], blob);
+    end
+    blob = reshape(uint8(blob), 1, []);
 end
 end
 
