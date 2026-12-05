@@ -6,8 +6,10 @@ function varargout = gzipencode(varargin)
 %
 % Compress a string or numerical array using the GZIP-compression
 %
-% This function depends on JVM in MATLAB or, can optionally use the ZMat
-% toolbox (https://github.com/NeuroJSON/zmat)
+% This function uses, in this order, the jdai MEX file
+% (https://github.com/NeuroJSON/jdai) or the ZMat toolbox
+% (https://github.com/NeuroJSON/zmat) when installed, else JVM in MATLAB,
+% else a pure-MATLAB/Octave fallback
 %
 % Copyright (c) 2012, Kota Yamaguchi
 % URL: https://www.mathworks.com/matlabcentral/fileexchange/39526-byte-encoding-utilities
@@ -37,7 +39,44 @@ end
 
 inputinfo = struct('type', class(varargin{1}), 'size', size(varargin{1}), 'method', 'gzip', 'status', 0);
 
-% Try built-in JVM-based gzip first when Java is available
+% Use the jdai MEX file first when it is on the path (https://github.com/NeuroJSON/jdai):
+% the fastest, block-parallel on several threads (still one standard stream)
+if (exist('jdai_mex', 'file') == 3)
+    try
+        input = varargin{1};
+        if (ischar(input) || islogical(input))
+            input = uint8(input);
+        end
+        varargout{1} = jdai_mex('zip', input, 'gzip');
+        varargout{1} = normalize_gzip_os(varargout{1});
+        if (nargout > 1)
+            varargout{2} = inputinfo;
+        end
+        return
+    catch
+        % jdai failed; fall through to ZMat, Java or the pure-MATLAB/Octave fallback
+    end
+end
+
+% Use the ZMat toolbox next when available: it is faster than Java and, for
+% compression, deflates blocks on several threads (still one standard stream)
+nozmat = getvarfrom({'caller', 'base'}, 'NO_ZMAT');
+
+if ((exist('zmat', 'file') == 2 || exist('zmat', 'file') == 3) && (isempty(nozmat) || nozmat == 0))
+    try
+        [varargout{1:nargout}] = zmat(varargin{1}, 1, 'gzip');
+        if (nargout > 1 && ischar(varargin{1}))
+            varargout{2}.type = 'char';  % as the other backends report it
+        end
+        varargout{1} = normalize_gzip_os(varargout{1});
+        return
+    catch
+        % zmat is on path but its zipmat MEX is missing or failed;
+        % fall through to Java or the pure-MATLAB/Octave fallback
+    end
+end
+
+% Try built-in JVM-based gzip when neither jdai nor ZMat is available and Java is
 if (jdhasjava)
     try
         input = varargin{1}(:)';
@@ -67,21 +106,7 @@ if (jdhasjava)
         end
         return
     catch
-        % JVM-based gzip failed; fall through to zmat/octavezmat
-    end
-end
-
-% Fall back to ZMat toolbox when available
-nozmat = getvarfrom({'caller', 'base'}, 'NO_ZMAT');
-
-if ((exist('zmat', 'file') == 2 || exist('zmat', 'file') == 3) && (isempty(nozmat) || nozmat == 0))
-    try
-        [varargout{1:nargout}] = zmat(varargin{1}, 1, 'gzip');
-        varargout{1} = normalize_gzip_os(varargout{1});
-        return
-    catch
-        % zmat is on path but its zipmat MEX is missing or failed;
-        % fall through to the pure-MATLAB/Octave fallback
+        % JVM-based gzip failed; fall through to octavezmat
     end
 end
 
