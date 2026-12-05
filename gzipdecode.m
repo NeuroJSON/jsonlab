@@ -39,7 +39,7 @@ if (nargin == 0)
     error('you must provide at least 1 input');
 end
 
-% Use the jdai MEX file first when it is on the path (https://github.com/NeuroJSON/jdai):
+% Use jdai (its MEX file) first when it is on the path (https://github.com/NeuroJSON/jdai):
 % the fastest, inflating block-parallel streams on several threads
 if (exist('jdai_mex', 'file') == 3)
     try
@@ -47,7 +47,7 @@ if (exist('jdai_mex', 'file') == 3)
         if (ischar(input) || islogical(input))
             input = uint8(input);
         end
-        varargout{1} = jdai_mex('unzip', input, 'gzip');
+        varargout{1} = jdai.unzip(input, 'gzip');
         if (nargin > 1 && isstruct(varargin{2}) && isfield(varargin{2}, 'type'))
             if (strcmp(varargin{2}.type, 'char'))
                 varargout{1} = char(varargout{1});

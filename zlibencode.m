@@ -39,7 +39,7 @@ end
 
 inputinfo = struct('type', class(varargin{1}), 'size', size(varargin{1}), 'method', 'zlib', 'status', 0);
 
-% Use the jdai MEX file first when it is on the path (https://github.com/NeuroJSON/jdai):
+% Use jdai (its MEX file) first when it is on the path (https://github.com/NeuroJSON/jdai):
 % the fastest, block-parallel on several threads (still one standard stream)
 if (exist('jdai_mex', 'file') == 3)
     try
@@ -47,7 +47,7 @@ if (exist('jdai_mex', 'file') == 3)
         if (ischar(input) || islogical(input))
             input = uint8(input);
         end
-        varargout{1} = jdai_mex('zip', input, 'zlib');
+        varargout{1} = jdai.zip(input, 'zlib');
         if (nargout > 1)
             varargout{2} = inputinfo;
         end
