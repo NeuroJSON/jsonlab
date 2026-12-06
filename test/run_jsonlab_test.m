@@ -1331,6 +1331,30 @@ if (ismember('bjsoaadv', tests) && hasContainersMap)
     test_jsonlab('SOA column-major ragged array field', @savejson, ...
                  isequal(loadbj(bjin), struct('id', {uint8(1); uint8(2)}, ...
                  'm', {{uint8([1 2]), uint8([1 2 3])}; {uint8([4 5]), uint8([4 5 6])}})), '[true]');
+    % the same ragged field, row-major: each record's leaves together
+    bjin = ['[${U' char(2) 'idUU' char(1) 'm[[UU][UUU]]}#U' char(2) char([1 1 2 1 2 3 2 4 5 4 5 6])];
+    test_jsonlab('SOA row-major ragged array field', @savejson, ...
+                 isequal(loadbj(bjin), struct('id', {uint8(1); uint8(2)}, ...
+                 'm', {{uint8([1 2]), uint8([1 2 3])}; {uint8([4 5]), uint8([4 5 6])}})), '[true]');
+    % a mixed-type array field [U D] in a nested object: column-major, then row-major
+    d15 = char(typecast(1.5, 'uint8'));
+    d25 = char(typecast(2.5, 'uint8'));
+    ref = struct('id', {uint8(1); uint8(2)}, 'p', {struct('v', [7 1.5]); struct('v', [8 2.5])});
+    bjin = ['{${U' char(2) 'idUU' char(1) 'p{U' char(1) 'v[UD]}}#U' char(2) char([1 2 7 8]) d15 d25];
+    test_jsonlab('SOA column-major mixed-type array field', @savejson, isequal(loadbj(bjin), ref), '[true]');
+    bjin = ['[${U' char(2) 'idUU' char(1) 'p{U' char(1) 'v[UD]}}#U' char(2) char([1 7]) d15 char([2 8]) d25];
+    test_jsonlab('SOA row-major mixed-type array field', @savejson, isequal(loadbj(bjin), ref), '[true]');
+    % a boolean vector field, written and read back: one column per element
+    test_jsonlab('SOA column-major boolean vector field', @savebj, ...
+                 struct('id', {uint8('A'), uint8('B')}, 't', {[true false], [false true]}), ...
+                 '{${U<2>idUU<1>t[TT]}#U<2>ABTFFT', 'debug', 1);
+    % 2x3 field, boolean pair, and a nested object with an int16 vector and a boolean
+    % (the pybj cross-check case): every leaf a column, in schema order
+    bjin = ['{${U' char(2) 'idUU' char(1) 'm[[UUU][UUU]]U' char(1) 't[TT]U' char(1) 'p{U' char(1) 'v[III]U' char(1) 'bT}}#U' char(2) ...
+            char([1 2 11 21 12 22 13 23 14 24 15 25 16 26]) 'TFFT' char([1 0 4 0 2 0 5 0 3 0 6 0]) 'TF'];
+    ref = struct('id', {uint8(1); uint8(2)}, 'm', {uint8([11 12 13; 14 15 16]); uint8([21 22 23; 24 25 26])}, ...
+                 't', {[true false]; [false true]}, 'p', {struct('v', int16([1 2 3]), 'b', true); struct('v', int16([4 5 6]), 'b', false)});
+    test_jsonlab('SOA column-major mixed schema (pybj case)', @savejson, isequal(loadbj(bjin), ref), '[true]');
 
 end
 
