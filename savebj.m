@@ -760,7 +760,9 @@ arraymeta = cell(1, ncols);
 for c = 1:ncols
     coldata = item{:, c};
 
-    if (ismatrix(coldata) && size(coldata, 2) > 1 && (isnumeric(coldata) || islogical(coldata)))
+    if (isnumeric(coldata) && ~isreal(coldata))
+        return  % (complex: no SoA type; the records layout)
+    elseif (ismatrix(coldata) && size(coldata, 2) > 1 && (isnumeric(coldata) || islogical(coldata)))
         % Fixed-size array column (NxM matrix)
         arrsize = size(coldata, 2);
         if (islogical(coldata))

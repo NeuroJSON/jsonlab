@@ -841,6 +841,7 @@ end
 try
     if isstruct(dataobj) || isa(dataobj, 'jdict')
         fields = fieldnames(dataobj);
+        fields = cellfun(@decodevarname, fields(:)', 'UniformOutput', false);  % (MATLAB: x0x5F_Name_)
         if length(fields) == 1
             if strcmp(fields{1}, '_DataLink_') || strcmp(fields{1}, encodevarname('_DataLink_'))
                 icontype = 'link';

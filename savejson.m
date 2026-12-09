@@ -219,6 +219,8 @@ if (jsonopt('BuiltinJSON', 0, opt) && exist('jsonencode', 'builtin'))
         else
             json = jsonencode(struct(rootname, obj));
         end
+        % (MATLAB field names x0x5F_..._ hold JData's _..._ keys: jsonencode writes them as they are)
+        json = regexprep(json, '(?<!\\)"x0x5F_(\w*)":', '"_$1":');
         if (isempty(regexp(json, '^[{\[]', 'once')))
             json = ['[', json, ']'];
         end

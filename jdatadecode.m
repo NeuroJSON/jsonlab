@@ -289,6 +289,9 @@ if (isfield(data, N_ArrayType) && (isfield(data, N_ArrayData) || (isfield(data, 
                 data(j).(N_ArrayZipSize) = jdatadecode(data(j).(N_ArrayZipSize), opt);
             end
             dims = data(j).(N_ArrayZipSize)(:)';
+            if (iscell(dims))
+                dims = cell2mat(dims);     % (a list read as a cell, as SimplifyCell 0 gives)
+            end
             if (length(dims) == 1)
                 dims = [1 dims];
             end
@@ -854,13 +857,17 @@ if (hastable && isfield(data, N_TableRecords))
             ndata = decoded(j).(N_TableRecords);
         end
         if (iscell(ndata))
-            if (iscell(ndata{1}))
+            if (any(cellfun('isclass', ndata, 'cell')))  % rows: a cell or (numbers only) an array each
                 rownum = length(ndata);
                 colnum = length(ndata{1});
                 nd = cell(rownum, colnum);
                 for i1 = 1:rownum
+                    row = ndata{i1};
+                    if (~iscell(row))
+                        row = num2cell(row);  % (a row of numbers only: read back as an array)
+                    end
                     for i2 = 1:colnum
-                        nd{i1, i2} = ndata{i1}{i2};
+                        nd{i1, i2} = row{i2};
                     end
                 end
                 newdata{j} = cell2table(nd);

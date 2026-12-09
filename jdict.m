@@ -529,13 +529,15 @@ classdef jdict < handle
                                 else
                                     onekey = idx.subs;
                                 end
-                                escapedonekey = esckey_(onekey);
                                 if (ischar(onekey) && ~isempty(onekey))
+                                    escapedonekey = esckey_(onekey);
                                     if (onekey(1) ~= char(36))
                                         temppath = [temppath '.' escapedonekey];
                                     else
-                                        temppath = escapedonekey;
+                                        temppath = onekey;      % (a JSONPath: kept as written)
                                     end
+                                elseif (isnumeric(onekey) && isscalar(onekey))
+                                    temppath = [temppath '[' num2str(onekey - 1) ']'];  % (jd.a(2){'attr'})
                                 end
                             end
                         end
@@ -565,7 +567,7 @@ classdef jdict < handle
                                 if (onekey(1) ~= char(36))
                                     temppath = [temppath '.' escapedonekey];
                                 else
-                                    temppath = escapedonekey;
+                                    temppath = onekey;      % (a JSONPath: kept as written)
                                 end
                             elseif (isnumeric(onekey))
                                 temppath = [temppath '[' num2str(onekey - 1) ']'];
@@ -1298,9 +1300,9 @@ classdef jdict < handle
                             continue
                         end
                     end
-                    % Check if direct child (no unescaped dots)
+                    % Check if direct child (no unescaped dots; an array element, [i], is no property)
                     unescaped = strrep(remainder, '\.', '');
-                    if isempty(strfind(unescaped, '.'))
+                    if isempty(strfind(unescaped, '.')) && isempty(strfind(unescaped, '['))
                         childpaths{end + 1} = p;
                     end
                 end

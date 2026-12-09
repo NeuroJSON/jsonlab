@@ -30,6 +30,9 @@ function [data, mmap] = loadyaml(fname, varargin)
 
 opt = varargin2struct(varargin{:});
 webopt = jsonopt('WebOptions', {}, opt);
+if (isa(fname, 'string'))
+    fname = char(fname);                % (a string scalar: its text)
+end
 % a byte-order mark is not content (the MEX backend does not drop it)
 if (ischar(fname) && ~isempty(fname) && double(fname(1)) == 65279)
     fname = fname(2:end);
