@@ -1035,6 +1035,11 @@ if (ismember('jdict', tests))
              'a new field of one element', 'j = jdict(struct(''s'', struct(''x'', {1, 2}))); j.s(2).y = 5; s = j.s.v(); assert(s(2).y == 5 && isempty(s(1).y))'
              'a guarded item assignment of a wrong type', 'j = jdict([1 2], ''schema'', struct(''type'', ''array'', ''items'', struct(''type'', ''number''))); try, j(2) <= ''x''; ok = false; catch, ok = true; end; assert(ok)'
              'a deep JSONPath read', 'j = jdict(struct(''a'', struct(''b'', {{1, struct(''c'', 2)}}))); v = j.(''$.a.b[1].c''); assert(isequal(v.v(), 2))'
+             'attr2schema of nested paths', 'j = jdict(struct(''a'', struct(''b'', 1, ''c'', ''x''))); j.a.b{''minimum''} = 0; j.a.c{''maxLength''} = 3; j.a{''description''} = ''d''; s = j.attr2schema(); assert(~isempty(s))'
+             'attr2schema of a sub-key', 'j = jdict(struct(''a'', struct(''b'', 1))); j.a.b{''minimum''} = 0; s = j.a.attr2schema(); assert(~isempty(s))'
+             'a guarded assignment through an escaped key', 'j = jdict(struct(encodevarname(''a.b''), 1), ''schema'', struct(''type'', ''object'')); v = j.(''$.a\.b''); v <= 2;'
+             'a binType cast that fails', 'j = jdict(struct(''u'', uint8(1)), ''schema'', struct(''type'', ''object'', ''properties'', struct(''u'', struct(''binType'', ''uint8'')))); try, j.u <= {1}; catch, end'
+             'coordinates in a cell of labels', 'j = jdict(struct(''t'', magic(3))); j.t{''dims''} = {''x'', ''y''}; j.t{''coords''} = struct(''x'', {{1, 2, 3}}, ''y'', {{''a'', ''b'', ''c''}}); v = j.t.x(2).y(''b''); assert(isequal(v.v(), 5))'
             };
     for k = 1:size(forms, 1)
         try
@@ -1712,12 +1717,41 @@ if (ismember('schema', tests))
             check(['jsonschema ' more{k, 1} ': ' err.message], false);
         end
     end
+    edge = {
+            'typed items of a matrix', magic(3), '{"items":{"type":"number","enum":[1,2]}}'
+            'typed items with a remote $ref', [1 2], '{"items":{"$ref":"http://x/y"}}'
+            'typed items, an untyped enum', [1 2], '{"items":{"enum":[1,"a"]}}'
+            'typed items, a string const of numbers', [1 2], '{"items":{"type":"number","const":"a"}}'
+            'typed string items of another type', {'a', 'b'}, '{"items":{"type":"number","enum":["a"]}}'
+            'typed string items, a non-string enum', {'a', 'b'}, '{"items":{"type":"string","enum":[1]}}'
+            'typed string items, a numeric const', {'a', 'b'}, '{"items":{"type":"string","const":1}}'
+            'a logical against a string type', true, '{"type":"string"}'
+            'an empty array against a string type', [], '{"type":"string"}'
+            'a cell against a number type', {1}, '{"type":"number"}'
+            'a struct against a number type', struct('a', 1), '{"type":"number"}'
+            'a function handle against a number type', @sin, '{"type":"number"}'
+            'a matrix against an integer type', [1.5 2], '{"type":"integer"}'
+            'minDims of a parsed schema', ones(2, 3), '{"minDims":[3,3]}'
+            'maxDims with more dimensions', ones(2, 2, 2), '{"maxDims":[2,2]}'
+            'dims of a vector against two', 1:3, '{"minDims":[2,2]}'
+           };
+    for k = 1:size(edge, 1)
+        try
+            [ok, errs] = jsonschema(edge{k, 2}, edge{k, 3});
+            check(['jsonschema ' edge{k, 1}], islogical(ok) || isnumeric(ok));
+        catch err
+            check(['jsonschema ' edge{k, 1} ': ' err.message], false);
+        end
+    end
     gens = {'{"type":"number","minimum":3}', '{"type":"integer","exclusiveMinimum":2,"multipleOf":5}', ...
             '{"type":["string","null"]}', '{"enum":[1,2,3]}', '{"enum":["x"]}', '{"items":{"type":"number"}}', ...
             '{"binType":"uint8","minDims":[2,2]}', '{"binType":["logical","uint8"],"minDims":[1,3]}', ...
             '{"type":"object","properties":{"a":{"type":"string","default":"d"},"b":{"type":"boolean"}},"required":["a"]}', ...
             '{"type":"array","minItems":2,"items":{"type":"string","minLength":3}}', '{"const":7}', '{}', ...
-            '{"type":"number","exclusiveMinimum":0}', '{"type":"number","maximum":-1}'};
+            '{"type":"number","exclusiveMinimum":0}', '{"type":"number","maximum":-1}', ...
+            '{"type":"number","minimum":7,"multipleOf":5}', '{"type":"array","items":[{"type":"number"},{"type":"string"}]}', ...
+            '{"type":"array","minItems":3}', '{"type":"object","properties":{"a":{}},"required":["a","b"]}', ...
+            '{"binType":"single","minDims":[2,3]}', '{"type":"boolean"}', '{"type":"null"}'};
     for k = 1:numel(gens)
         try
             out = jsonschema(gens{k});
@@ -1986,6 +2020,15 @@ if (ismember('yamlsave', tests))
             check(sprintf('saveyaml PreEncode 0 at the root: %s', class(pv{1})), ischar(y));
         catch err
             check(sprintf('saveyaml PreEncode 0 %s: %s', class(pv{1}), err.message), false);
+        end
+    end
+    for yv = {{'', (1:3)'}, {'c', (1:3)'}, {'', struct('a', 7), 'SingletArray', 1}, {'', struct('a', 1), 'ForceRootName', 1}, ...
+              {'', {1, 2}, 'ForceRootName', 1}, {'', struct('c', (1:3)')}, {'', int8((1:3)')}}
+        try
+            y = saveyaml(yv{1}{:});
+            check(sprintf('saveyaml %s', optstr(yv{1}(3:end))), ischar(y) && ~isempty(loadyaml(y)));
+        catch err
+            check(['saveyaml ' optstr(yv{1}(3:end)) ': ' err.message], false);
         end
     end
     try
