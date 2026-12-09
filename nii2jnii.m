@@ -266,10 +266,15 @@ if (isfield(nii0.hdr, 'extension') && nii0.hdr.extension(1) > 0)
                 nii.NIFTIExtension{count}.Size = swapbytes(nii.NIFTIExtension{count}.Size);
                 nii.NIFTIExtension{count}.Type = swapbytes(nii.NIFTIExtension{count}.Type);
             end
-            if (bufpos + nii.NIFTIExtension{count}.Size <= nii0.hdr.vox_offset)
-                nii.NIFTIExtension{count}.x0x5F_ByteStream_ = gzdata(bufpos + 1:bufpos + nii.NIFTIExtension{count}.Size);
+            esize = double(nii.NIFTIExtension{count}.Size);
+            if (esize < 0)  % a corrupt esize (< 8): stop, or this loops forever
+                nii.NIFTIExtension(count) = [];
+                break
             end
-            bufpos = bufpos + bufpos + nii.NIFTIExtension{count}.Size;
+            if (bufpos + esize <= nii0.hdr.vox_offset)
+                nii.NIFTIExtension{count}.x0x5F_ByteStream_ = gzdata(bufpos + 1:bufpos + esize);
+            end
+            bufpos = bufpos + esize;  % was bufpos + bufpos + esize: lost from the 2nd extension on
             count = count + 1;
         end
     else
@@ -284,8 +289,16 @@ if (isfield(nii0.hdr, 'extension') && nii0.hdr.extension(1) > 0)
                 nii.NIFTIExtension{count}.Size = swapbytes(nii.NIFTIExtension{count}.Size);
                 nii.NIFTIExtension{count}.Type = swapbytes(nii.NIFTIExtension{count}.Type);
             end
-            if (ftell(fid) + nii.NIFTIExtension{count}.Size < nii0.hdr.vox_offset)
-                nii.NIFTIExtension{count}.x0x5F_ByteStream_ = fread(fid, nii.NIFTIExtension{count}.Size, 'uint8=>uint8');
+            esize = double(nii.NIFTIExtension{count}.Size);
+            if (esize < 0)  % a corrupt esize (< 8): stop, or this loops forever
+                nii.NIFTIExtension(count) = [];
+                break
+            end
+            % <=: an extension that ends at vox_offset is valid (as the .gz branch)
+            if (ftell(fid) + esize <= nii0.hdr.vox_offset)
+                nii.NIFTIExtension{count}.x0x5F_ByteStream_ = fread(fid, esize, 'uint8=>uint8');
+            else  % skip it, or this loops forever
+                fseek(fid, esize, 'cof');
             end
             count = count + 1;
         end

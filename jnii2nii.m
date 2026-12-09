@@ -66,9 +66,16 @@ if (~(isfield(jnii, 'NIFTIHeader') && isfield(jnii, 'NIFTIData')))
     error('input must be a valid JNIfTI structure (needs both NIFTIHeader and NIFTIData subfields)');
 end
 
+% the file must describe the data written: a header from another volume (e.g.
+% its input's, now holding a result of a different size) keeps its other
+% fields, but Dim follows the data
+if (~isfield(jnii.NIFTIHeader, 'Dim') || prod(double(jnii.NIFTIHeader.Dim)) ~= numel(jnii.NIFTIData))
+    jnii.NIFTIHeader.Dim = size(jnii.NIFTIData);
+end
+
 niiformat = 'nifti1';
 
-if ((isfield(jnii.NIFTIHeader, 'NIIFormat') && ismember(jnii.NIFTIHeader.NIIFormat(1:3), {'ni2', 'n+2'})) || max(jnii.NIFTIHeader.Dim) >= 2^32)
+if ((isfield(jnii.NIFTIHeader, 'NIIFormat') && any(strncmp(jnii.NIFTIHeader.NIIFormat, {'ni2', 'n+2'}, 3))) || max(jnii.NIFTIHeader.Dim) >= 2^31)
     niiformat = 'nifti2';
 end
 
@@ -104,12 +111,19 @@ if (isfield(jnii.NIFTIHeader, 'DataType') && ischar(jnii.NIFTIHeader.DataType))
     jnii.NIFTIHeader.DataType = niicodemap('datatype', jnii.NIFTIHeader.DataType);
 end
 
-nii.hdr.datatype    = bytematch(jnii.NIFTIHeader, 'DataType', nii.hdr.datatype);
-nii.hdr.bitpix  = bytematch(jnii.NIFTIHeader, 'BitDepth', nii.hdr.bitpix);
+% the header's DataType names the bytes written only if it has the data's size
+% (e.g. int16 for uint16 data); otherwise (a uint8 header on single data)
+% datatype and bitpix stay nifticreate's, those of the data
+if (isfield(jnii.NIFTIHeader, 'BitDepth') && double(jnii.NIFTIHeader.BitDepth(1)) == double(nii.hdr.bitpix))
+    nii.hdr.datatype    = bytematch(jnii.NIFTIHeader, 'DataType', nii.hdr.datatype);
+    nii.hdr.bitpix  = bytematch(jnii.NIFTIHeader, 'BitDepth', nii.hdr.bitpix);
+end
 nii.hdr.slice_start = bytematch(jnii.NIFTIHeader, 'FirstSliceID', nii.hdr.slice_start);
-nii.hdr.pixdim(1) = cast(length(jnii.NIFTIHeader.VoxelSize), class(nii.hdr.pixdim));
+% pixdim(1) is qfac (+1 or -1, from NIIQfac_ below), pixdim(2:dim(1)+1) the voxel sizes
+nii.hdr.pixdim(1) = cast(1, class(nii.hdr.pixdim));
 nii.hdr.pixdim(2:2 + nii.hdr.dim(1) - 1)    = bytematch(jnii.NIFTIHeader, 'VoxelSize', nii.hdr.pixdim(2:2 + nii.hdr.dim(1) - 1));
-nii.hdr.vox_offset  = bytematch(jnii.NIFTIHeader, 'NIIByteOffset', nii.hdr.vox_offset);
+% vox_offset and the extension flag follow the extensions written (savenifti),
+% not NIIByteOffset / NIIExtender, which describe the file the header came from
 nii.hdr.scl_slope   = bytematch(jnii.NIFTIHeader, 'ScaleSlope', nii.hdr.scl_slope);
 nii.hdr.scl_inter   = bytematch(jnii.NIFTIHeader, 'ScaleOffset', nii.hdr.scl_inter);
 nii.hdr.slice_end   = bytematch(jnii.NIFTIHeader, 'LastSliceID', nii.hdr.slice_end);
@@ -162,34 +176,60 @@ nii.hdr.srow_z  = cast(jnii.NIFTIHeader.Affine(3, :), class(nii.hdr.srow_z));
 nii.hdr.intent_name = bytematch(jnii.NIFTIHeader, 'Name', nii.hdr.intent_name);
 % nii.hdr.magic  =bytematch(jnii.NIFTIHeader, 'NIIFormat', nii.hdr.magic);
 
-if (isfield(jnii.NIFTIHeader, 'NIIExtender'))
-    nii.hdr.extension   = bytematch(jnii.NIFTIHeader, 'NIIExtender', nii.hdr.extension);
-end
-if (isfield(jnii.NIFTIHeader, 'NIIQfac_'))
+if (isfield(jnii.NIFTIHeader, 'NIIQfac_') && abs(double(jnii.NIFTIHeader.NIIQfac_(1))) == 1)
     nii.hdr.pixdim(1)   = bytematch(jnii.NIFTIHeader, 'NIIQfac_', nii.hdr.pixdim(1));
 end
 if (isfield(jnii.NIFTIHeader, 'NIIUnused_'))
     nii.hdr.reserved    = bytematch(jnii.NIFTIHeader, 'NIIUnused_', nii.hdr.reserved);
 end
 
+ext = {};
 if (isfield(jnii, 'NIFTIExtension') && iscell(jnii.NIFTIExtension))
-    nii.extension = jnii.NIFTIExtension;
-    if (nii.hdr.extension(1) ~= length(jnii.NIFTIExtension))
-        nii.hdr.extension(1) = length(jnii.NIFTIExtension);
+    ext = jnii.NIFTIExtension;
+    nii.extension = ext;
+    if (~isempty(ext) && ~(isfield(jnii.NIFTIHeader, 'NIIExtender') && jnii.NIFTIHeader.NIIExtender(1) ~= 0))
         warning('header extension count does not match the extension data, force update');
     end
 end
 
+% as savenifti writes it: one .nii file ("n+1"/"n+2"), the extensions after the header
+extlen = 0;
+for i = 1:numel(ext)
+    if (isstruct(ext{i}) && isfield(ext{i}, 'x0x5F_ByteStream_'))
+        extlen = extlen + ceil((8 + numel(ext{i}.x0x5F_ByteStream_)) / 16) * 16;
+    else
+        extlen = extlen + 16;
+    end
+end
+nii.hdr.extension(:) = 0;
+nii.hdr.extension(1) = (extlen > 0);
+nii.hdr.vox_offset = cast(double(nii.hdr.sizeof_hdr) + 4 + extlen, class(nii.hdr.vox_offset));
+if (nii.hdr.magic(1) == 'n' && nii.hdr.magic(2) == 'i')
+    nii.hdr.magic(2) = cast('+', class(nii.hdr.magic));
+end
+
 if (nargin >= 2 && ischar(varargin{1}))
-    savenifti(nii.img, varargin{1}, nii.hdr);
+    savenifti(nii.img, varargin{1}, nii.hdr, ext);
 end
 
 % ---------------------------------------------------------------------------
 
 function dat = bytematch(jobj, key, orig)
 dtype = class(orig);
-if (isfield(jobj, key))
-    dat = cast(jobj.(key), dtype);
+% a dotted key (e.g. 'Quatern.b') names a subfield: isfield() alone found
+% none of them, so the quaternion and its offsets were written as 0
+keys = regexp(key, '\.', 'split');
+found = true;
+for i = 1:numel(keys)
+    if (isstruct(jobj) && isfield(jobj, keys{i}))
+        jobj = jobj.(keys{i});
+    else
+        found = false;
+        break
+    end
+end
+if (found)
+    dat = cast(jobj, dtype);
 else
     dat = cast(0, dtype);
 end

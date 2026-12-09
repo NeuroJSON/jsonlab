@@ -3,6 +3,7 @@ function bytestream = savenifti(img, filename, varargin)
 %    savenifti(img, filename)
 %        or
 %    savenifti(img, filename, rawhdr)
+%    savenifti(img, filename, rawhdr, extension)
 %    savenifti(img, filename, 'nifti2')
 %    bytestream=savenifti(img)
 %
@@ -19,6 +20,11 @@ function bytestream = savenifti(img, filename, varargin)
 %        rawhdr (optional): a struct, as a pre-created/loaded NIfTI header data structure
 %                if rawhdr is 'nifti1' or 'nifti2', this function calls
 %                nifticreate to create a default header.
+%        extension (optional): a cell array of the NIfTI header extensions to
+%                write after the header, each a struct with Type (ecode) and
+%                x0x5F_ByteStream_ (the bytes), as nii2jnii's NIFTIExtension.
+%                The header's extension flag, vox_offset and magic ("n+1",
+%                one file) are set to match what is written.
 %    output:
 %        bytestream (optional): the output file byte stream. it only returns this output if
 %                no filename is given.
@@ -44,6 +50,38 @@ else
     header = nifticreate(img);
 end
 
+% the NIfTI extensions, each esize (a multiple of 16), ecode and the padded data
+ext = {};
+if (length(varargin) > 1 && iscell(varargin{2}))
+    ext = varargin{2};
+end
+extbuf = uint8([]);
+for i = 1:numel(ext)
+    data = uint8([]);
+    etype = 0;
+    if (isstruct(ext{i}))
+        if (isfield(ext{i}, 'x0x5F_ByteStream_'))
+            data = uint8(ext{i}.x0x5F_ByteStream_(:)');
+        end
+        if (isfield(ext{i}, 'Type'))
+            etype = double(ext{i}.Type);
+        end
+    end
+    esize = ceil((8 + numel(data)) / 16) * 16;
+    extbuf = [extbuf, typecast(int32([esize, etype]), 'uint8'), data, zeros(1, esize - 8 - numel(data), 'uint8')];
+end
+
+% the data follows the header and these extensions in one file: a loaded
+% header's extension flag, vox_offset and magic describe the file it came from
+if (isfield(header, 'extension') && isfield(header, 'vox_offset') && isfield(header, 'sizeof_hdr'))
+    header.extension(:) = 0;
+    header.extension(1) = ~isempty(extbuf);
+    header.vox_offset = cast(double(header.sizeof_hdr) + 4 + numel(extbuf), class(header.vox_offset));
+end
+if (isfield(header, 'magic') && header.magic(1) == 'n' && header.magic(2) == 'i')
+    header.magic(2) = cast('+', class(header.magic));
+end
+
 names = fieldnames(header);
 buf = [];
 for i = 1:length(names)
@@ -54,7 +92,7 @@ if (length(buf) ~= 352 && length(buf) ~= 544)
     error('incorrect nifti-1/2 header %d', length(buf));
 end
 
-buf = [buf, typecast(img(:)', 'uint8')];
+buf = [buf, extbuf, typecast(img(:)', 'uint8')];
 
 if (nargout > 1 && nargin < 2)
     bytestream = buf;
