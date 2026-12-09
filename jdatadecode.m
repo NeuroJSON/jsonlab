@@ -345,6 +345,9 @@ if (isfield(data, N_ArrayType) && (isfield(data, N_ArrayData) || (isfield(data, 
                     decompfun = @(blob, varargin) unshuffle_(inflate(blob, varargin{:}), nshuffle);
                 end
                 chartype = 0;
+                if (strcmp(arraytype, 'logical') && isfield(data, N_ArrayIsSparse) && flag_(data(j).(N_ArrayIsSparse)))
+                    arraytype = 'double';  % (a sparse logical's [index; value] pairs are written as doubles)
+                end
                 if (strcmp(arraytype, 'char') || strcmp(arraytype, 'logical'))
                     chartype = 1 + strcmp(arraytype, 'logical');   % 1: char, 2: logical
                     arraytype = 'uint8';
@@ -529,7 +532,11 @@ if (isfield(data, N_ArrayType) && (isfield(data, N_ArrayData) || (isfield(data, 
                 case 'float64'
                     arrtype = 'double';
             end
-            ndata = cast(data(j).(N_ArrayData), arrtype);
+            if (strcmp(arrtype, 'logical') && isfield(data, N_ArrayIsSparse) && flag_(data(j).(N_ArrayIsSparse)))
+                ndata = double(data(j).(N_ArrayData));  % (the indices too: cast to logical, all were 1)
+            else
+                ndata = cast(data(j).(N_ArrayData), arrtype);
+            end
         end
         if (isfield(data, N_ArrayZipSize))
             if (isstruct(data(j).(N_ArrayZipSize)))
@@ -596,6 +603,9 @@ if (isfield(data, N_ArrayType) && (isfield(data, N_ArrayData) || (isfield(data, 
                     ndata(3, :) = complex(ndata(3, :), ndata(4, :));
                 end
                 ndata = sparse(ndata(1, :), ndata(2, :), ndata(3, :));
+            end
+            if (strcmp(char(data(j).(N_ArrayType)), 'logical'))
+                ndata = logical(ndata);  % (built from numbers: see the cast above)
             end
         elseif (isfield(data, N_ArrayShape))
             if (isstruct(data(j).(N_ArrayShape)))

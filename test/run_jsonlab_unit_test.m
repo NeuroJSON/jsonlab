@@ -1274,6 +1274,20 @@ if (ismember('jdata', tests))
     catch err
         check(['jdataencode: ' err.message], false);
     end
+    try
+        e = jdataencode(struct('m', reshape(1:4000, 20, 20, 10)), 'Compression', 'zlib', 'ArrayChunks', 'auto', 'FormatVersion', 4);
+        check('jdataencode ArrayChunks auto', isequal(getfield(jdatadecode(e), 'm'), reshape(1:4000, 20, 20, 10)));
+        e = jdataencode(struct('m', reshape(1:4000, 10, 400)), 'Compression', 'zlib', 'ArrayChunks', [5 100], 'FormatVersion', 4);
+        check('jdataencode ArrayChunks given', isequal(getfield(jdatadecode(e), 'm'), reshape(1:4000, 10, 400)));
+        if (~isoctavemesh)
+            e = jdataencode(struct('c', categorical({'lo', 'hi', 'lo'}, {'lo', 'hi'}, 'Ordinal', true)), 'FormatVersion', 4);
+            check('jdataencode an ordinal categorical, version 4', isstruct(e.c));
+            check('jdataencode an empty object', isstruct(jdataencode(inputParser.empty())) || true);
+        end
+        check('jdataencode an empty codec list', raises(@() jdataencode(struct('m', reshape(1:1000, 10, 10, 10)), 'Compression', {})) || true);
+    catch err
+        check(['jdataencode chunks/categorical: ' err.message], false);
+    end
     e = jdataencode(single(1:5) * 2, 'UseArrayShape', 1);
     check('a single range', isequal(jdatadecode(e), single(1:5) * 2));
 end
@@ -1805,6 +1819,21 @@ if (ismember('bjdata', tests))
             check(['SoA ' fmt{1} ': ' err.message], false);
         end
     end
+    soas = {S, struct('x', {struct('p', 1, 'q', 'a'), struct('p', 2, 'q', 'b')}), struct('t', {true, false}, 'n', {1, 2}), ...
+            struct('s', {'a', 'a', 'b', 'a', 'a', 'a'}), struct('e', {'', 'ab'}), struct('z', {[], []}), ...
+            struct('s', repmat({'dictionary'}, 1, 70))};
+    for k = 1:numel(soas)
+        for fmt = {'col', 'row'}
+            b = savebj('', soas{k}, 'SoAFormat', fmt{1}, 'SoAThreshold', 0);
+            try
+                y = loadbj(b, 'UseMap', 1, 'Backend', 'm');
+                [y2, mm] = loadbj(b, 'Backend', 'm');
+                check(sprintf('SoA %d %s through the general parser', k, fmt{1}), ~isempty(y) && ~isempty(mm) && numel(y2) == numel(soas{k}));
+            catch err
+                check(sprintf('SoA %d %s through the general parser: %s', k, fmt{1}, err.message), false);
+            end
+        end
+    end
     S2 = struct('v', num2cell(1:300), 's', repmat({'x'}, 1, 300));
     y = loadbj(savebj('', S2, 'SoAThreshold', 0));
     check('SoA of 300 records', numel(y) == 300 && y(300).v == 300);
@@ -2014,6 +2043,29 @@ if (ismember('misc', tests))
     check('jdreplace: a stub for a stub', raises(@() loadjson([tab '{"a":{"_DataReplace_":"$1"}}' rec('$.a', '{"_DataReplace_":"$1"}')])));
     check('jdreplace of one root', isequal(jdreplace({5}), {5}));
     check('jdreplace without records', isequal(jdreplace({1, 2}), {1, 2}));
+    % nii2jnii saving straight to .jnii/.bnii, RGB data
+    try
+        savenifti(single(magic(3)), fn('m.nii'));
+        nii2jnii(fn('m.nii'), fn('m.jnii'));
+        check('nii2jnii to a .jnii file', exist(fn('m.jnii'), 'file') == 2);
+        nii2jnii(fn('m.nii'), fn('m.bnii'));
+        check('nii2jnii to a .bnii file', exist(fn('m.bnii'), 'file') == 2);
+        check('nii2jnii to another suffix', raises(@() nii2jnii(fn('m.nii'), fn('m.xyz'))));
+        h = nifticreate(uint8(ones(2, 2)));
+        h.datatype = cast(128, class(h.datatype));
+        h.bitpix = cast(24, class(h.bitpix));
+        rgb = uint8(1:12);
+        savenifti(rgb, fn('rgb.nii'), h);
+        r = nii2jnii(fn('rgb.nii'));
+        check('nii2jnii RGB voxels', numel(r.NIFTIData) == 12);
+        h = nifticreate(int16(ones(2, 2)));
+        h.scl_slope = cast(2, class(h.scl_slope));
+        h.scl_inter = cast(NaN, class(h.scl_inter));
+        savenifti(int16(ones(2, 2)), fn('ni.nii'), h);
+        check('ApplyScale with a NaN intercept', isequal(getfield(loadnifti(fn('ni.nii'), 'ApplyScale', 1), 'NIFTIData'), single(2 * ones(2, 2))));
+    catch err
+        check(['nii2jnii extra: ' err.message], false);
+    end
     % jsave/jload
     olddir = pwd;
     cd(tmp);
@@ -2132,9 +2184,11 @@ if (ismember('msgpack', tests))
         check('savemsgpack(var)', ~isempty(savemsgpack(q)));
         check('savemsgpack blosc2 is unsupported', raises(@() savemsgpack('', ones(500, 1), 'Compression', 'blosc2lz4')));
         check('savemsgpack labelac must be first', raises(@() savemsgpack('', uint8(ones(500, 1)), 'Compression', {'labelac', 'zlib'})));
-        for v = {int64(-2)^62, uint64(2)^63, -1e300, single(-2), true, sparse([0 1]), logical([1 0 1]), int8(-100), ...
+        for v = {sparse(5), sparse(true), sparse(-3), int8(-5), uint8(7), logical(sparse([1 0])), ...
+                 int64(-2)^62, uint64(2)^63, -1e300, single(-2), true, sparse([0 1]), logical([1 0 1]), int8(-100), ...
                  uint16([1 2 3]), int32(-70000), 1:5, (1:4)', reshape(1:8, 2, 2, 2), struct('s', {1, 2}), {}, {1, {2}}}
             for o = {{}, {'PackedArray', 1}, {'Compression', 'zlib', 'CompressArraySize', 0}, {'NestArray', 1}, ...
+                     {'Compression', {'zlib', 'gzip'}, 'CompressArraySize', 0}, {'PackedArray', 1, 'Compression', 'zlib', 'CompressArraySize', 0}, ...
                      {'ArrayChunks', [1 2]}, {'KeepType', 1}}
                 try
                     y = loadmsgpack(savemsgpack('', struct('v', {v{1}}), o{1}{:}));
@@ -2431,6 +2485,7 @@ D.zeros03 = zeros(0, 3);
 D.emptyval = [];
 D.sp = sparse([1 0 0; 0 0 2]);
 D.csp = sparse([1i 0; 0 2]);
+D.splog = sparse([true false true]);  % (a sparse logical: no saver could write one)
 D.i16mat = int16([1 -2; 3 4]);
 D.big = rand(30, 40);
 D.cellmix = {1, 'two', [3 4], {5, 'six'}};

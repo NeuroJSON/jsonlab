@@ -458,7 +458,11 @@ if (isempty(item) || isa(item, 'string') || ischar(item) || (opt.nestarray && is
 end
 
 if (isa(item, 'logical'))
-    item = uint8(item);
+    if (issparse(item))
+        item = double(item);  % (no sparse integers: uint8 of a sparse logical is an error)
+    else
+        item = uint8(item);
+    end
 end
 
 if (isreal(item))
