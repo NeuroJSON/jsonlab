@@ -231,7 +231,11 @@ opt.type2byte_ = struct('uint8', 1, 'int8', 1, 'int16', 2, 'uint16', 2, ...
                         'int32', 4, 'uint32', 4, 'int64', 8, 'uint64', 8, 'single', 4, 'double', 8, 'logical', 1);
 
 [~, ~, systemendian] = computer;
-opt.flipendian_ = (systemendian ~= upper(jsonopt('Endian', 'L', opt)));
+if (opt.messagepack)  % MessagePack is big-endian, whatever the Endian option says
+    opt.flipendian_ = (systemendian ~= 'B');
+else
+    opt.flipendian_ = (systemendian ~= upper(jsonopt('Endian', 'L', opt)));
+end
 % scalars and one-line strings written in place (leafbj_), in BJData's default form only
 opt.atname_ = encodevarname('_ArrayType_');   % (once: struct2ubjson tests every struct for it)
 opt.fastleaf_ = ~opt.messagepack && ~opt.ubjson && ~opt.debug && ~opt.keeptype && ...
@@ -382,7 +386,8 @@ elseif (isa(item, 'jdict'))
         txt = obj2ubjson(name, item(), level, opt);
     end
 elseif (ischar(item))
-    if (numel(item) >= opt.compressstringsize)
+    if (~isempty(opt.compression) && numel(item) >= opt.compressstringsize)
+        opt.compressarraysize = 0;  % compressed whatever its length: plain, a char array is numbers
         txt = mat2ubjson(name, item, level, opt);
     else
         txt = str2ubjson(name, item, level, opt);

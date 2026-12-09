@@ -37,7 +37,7 @@ function json = jsonget(fname, mmap, varargin)
 %
 
 if (ischar(fname) || isa(fname, 'string'))
-    if (regexp(fname, '^\s*(?:\[.*\])|(?:\{.*\})\s*$', 'once'))
+    if (regexp(fname, '^\s*[\[\{][\s\S]*[\]\}]\s*$', 'once'))
         inputstr = fname;
     elseif (~exist('memmapfile', 'file'))
         if (exist(fname, 'file'))
@@ -69,7 +69,7 @@ end
 json = cell(1, length(keylist));
 
 if (isstruct(fname) || iscell(fname) || isa(fname, 'table') || isa(fname, 'containers.Map') || ...
-    isa(fname, 'containers.Map') || isa(input, 'jdict'))
+    isa(fname, 'jdict'))  % was isa(input, ...): input() is MATLAB's keyboard prompt
     for i = 1:length(keylist)
         json{i} = jsonpath(fname, keylist{i});
     end
@@ -86,10 +86,10 @@ for i = 1:length(keylist)
         json{i} = {keylist{i}, inputstr(bmap(1):bmap(1) + bmap(2) - 1)};
     else
         if (exist('fid', 'var') && fid >= 0)
-            fseek(fid, bmap(1), -1);
-            json{i} = {keylist{i}, fread(fid, bmap(1), 'uint8=>char')};
+            fseek(fid, bmap(1) - 1, -1);  % bmap(1) is 1-based, as jsonset uses it
+            json{i} = {keylist{i}, fread(fid, bmap(2), 'uint8=>char')'};  % bmap(2) bytes, not bmap(1)
         else
-            fmap = memmapfile(fname, 'writable', false, 'offset', bmap(1), 'format', rec);
+            fmap = memmapfile(fname, 'writable', false, 'offset', bmap(1) - 1, 'format', rec);
             json{i} = {keylist{i}, char(fmap.Data(1).x)};
         end
     end

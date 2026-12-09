@@ -53,6 +53,7 @@ function [res, restapi, jsonstring] = neuroj(cmd, varargin)
 %        res = neuroj('info', 'cotilab', 'CSF_Neurophotonics_2025') % list dataset header
 %        [res, url, rawstr] = neuroj('get', 'cotilab', 'CSF_Neurophotonics_2025')
 %        res = neuroj('export', 'cotilab', 'CSF_Neurophotonics_2025')
+%        res = neuroj('export', 'cotilab', 'CSF_Neurophotonics_2025', '', 'exportpath', pwd)
 %        userinfo = inputdlg({'Username:', 'Password:'});
 %        options = {'UserName', userinfo{1}, 'Password', userinfo{2});
 %        res = neuroj('put', 'sandbox1d', 'newdoc', struct('Author', 'QF') 'weboptions', options);
@@ -271,8 +272,11 @@ elseif (strcmp(cmd, 'export'))
     end
 
     % Ask user to choose export folder
-    exportroot = uigetdir(pwd, 'Select folder to export dataset');
-    if (exportroot == 0)
+    exportroot = jsonopt('exportpath', '', opt);  % a folder, or ask for one
+    if (isempty(exportroot))
+        exportroot = uigetdir(pwd, 'Select folder to export dataset');
+    end
+    if (isequal(exportroot, 0))
         res = [];
         restapi = '';
         jsonstring = '';
@@ -352,7 +356,7 @@ elseif (strcmp(cmd, 'put'))
     end
 elseif (strcmp(cmd, 'delete'))
     if (isempty(dbname))
-        error('put requires at least a database name');
+        error('delete requires at least a database name');
     end
     deloption = weboptions(opt.weboptions{:});
     deloption.RequestMethod = 'delete';
@@ -370,11 +374,16 @@ elseif (strcmp(cmd, 'find'))
     end
     if (~isempty(dbname))
         if (ischar(dsname) && dbname(1) == '/' && dbname(end) == '/')
-            [dblist, restapi, jsonstring] = neuroj('list');
+            % the same server and options (the default server was queried)
+            [dblist, restapi, jsonstring] = neuroj('list', '', '', '', 'server', serverurl, 'weboptions', options);
+            dbs = dblist.database;
+            if (isstruct(dbs))  % entries with the same fields come as a struct array
+                dbs = num2cell(dbs);
+            end
             res = {};
-            for i = 1:length(dblist.database)
-                if (~isempty(regexpi(savejson('', dblist.database{i}, 'compact', 1), dbname(2:end - 1), 'once')))
-                    res{end + 1} = dblist.database{i};
+            for i = 1:length(dbs)
+                if (~isempty(regexpi(savejson('', dbs{i}, 'compact', 1), dbname(2:end - 1), 'once')))
+                    res{end + 1} = dbs{i};
                 end
             end
         elseif (isstruct(dbname))
@@ -383,11 +392,15 @@ elseif (strcmp(cmd, 'find'))
             jsonstring = loadjson(restapi, opt, 'raw', 1);
             res = loadjson(jsonstring, opt);
         elseif (~isempty(dsname) && ischar(dsname) && dsname(1) == '/' && dsname(end) == '/')
-            [dslist, restapi, jsonstring] = neuroj('list', dbname);
+            [dslist, restapi, jsonstring] = neuroj('list', dbname, '', '', 'server', serverurl, 'weboptions', options);
+            dss = dslist.dataset;
+            if (isstruct(dss))  % rows with different fields come as a cell
+                dss = num2cell(dss);
+            end
             res = {};
-            for i = 1:length(dslist.dataset)
-                if (~isempty(regexpi(dslist.dataset(i).id, dsname(2:end - 1), 'once')))
-                    res{end + 1} = dslist.dataset(i).id;
+            for i = 1:length(dss)
+                if (~isempty(regexpi(dss{i}.id, dsname(2:end - 1), 'once')))
+                    res{end + 1} = dss{i}.id;
                 end
             end
         elseif (~isempty(dsname) && (isstruct(dsname) || (ischar(dsname) && dsname(1) == '{' && dsname(end) == '}')))

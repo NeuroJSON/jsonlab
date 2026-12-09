@@ -190,12 +190,7 @@ else
     if (varargin{1}.unpackhex)
         name = decodevarname(name);
     end
-    try
-        handle = H5G.create(handle, name, pd, gcpl, pd);
-        isnew = 1;
-    catch
-        isnew = 0;
-    end
+    [handle, isnew] = h5group(handle, name, gcpl);
 
     names = fieldnames(item);
     oid = cell(1, length(names));
@@ -205,6 +200,31 @@ else
 
     if (isnew)
         H5G.close(handle);
+    end
+end
+
+%% -------------------------------------------------------------------------
+function [handle, isnew] = h5group(handle, name, gcpl)
+% create the group, with the missing parents of a path such as 'top/data',
+% or open it if it exists (appending): its members were written into the
+% parent group when the creation failed
+pd = 'H5P_DEFAULT';
+lcpl = pd;
+try
+    lcpl = H5P.create('H5P_LINK_CREATE');
+    H5P.set_create_intermediate_group(lcpl, 1);
+catch
+    lcpl = pd;
+end
+try
+    handle = H5G.create(handle, name, lcpl, gcpl, pd);
+    isnew = 1;
+catch
+    try
+        handle = H5G.open(handle, name);
+        isnew = 1;
+    catch
+        isnew = 0;
     end
 end
 
@@ -219,20 +239,15 @@ order = bitor(tracked, indexed);
 if (~varargin{1}.isoctave)
     H5P.set_link_creation_order(gcpl, order);
 end
-try
-    if (varargin{1}.unpackhex)
-        name = decodevarname(name);
-    end
-    handle = H5G.create(handle, name, pd, gcpl, pd);
-    isnew = 1;
-catch
-    isnew = 0;
+if (varargin{1}.unpackhex)
+    name = decodevarname(name);
 end
+[handle, isnew] = h5group(handle, name, gcpl);
 
 names = item.keys;
-oid = zeros(length(names));
+oid = cell(1, length(names));  % was zeros(n): an n-by-n numeric array
 for i = 1:length(names)
-    oid(i) = obj2h5(names{i}, item(names{i}), handle, level + 1, varargin{:});
+    oid{i} = obj2h5(names{i}, item(names{i}), handle, level + 1, varargin{:});
 end
 
 if (isnew)
@@ -311,6 +326,9 @@ if (isempty(item) && opt.skipempty)
     return
 end
 
+if (isa(item, 'string') && ~opt.variablelengthstring)
+    item = char(item);  % a fixed-length string is written as char (the string object failed in H5D.write)
+end
 if (isreal(item) || isa(item, 'string'))
     if (issparse(item))
         idx = find(item);

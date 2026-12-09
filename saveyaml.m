@@ -298,7 +298,7 @@ if (len > 1)
         end
 
         % Remaining fields
-        fieldpad = opt.pads_{listindent + opt.indent + 1};
+        fieldpad = opt.pads_{listindent + 2 + 1};  % under the first key, after '- ' (not one indent further)
         for e = 2:numfields
             fieldname = names{e};
             fieldval = item(i).(fieldname);

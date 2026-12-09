@@ -48,22 +48,28 @@ if (~isempty(regexp(tsvfile, '\.[Gg][Zz]$', 'once')))
 else
     fid = fopen(tsvfile, 'rt');
     header = fgetl(fid);
+    if (~ischar(header))  % an empty file: fgetl returns -1
+        header = '';
+    end
     header = regexprep(header, '\s*$', '');
 end
 
 if (isempty(header))
+    if (isnumeric(fid))
+        fclose(fid);
+    end
     return
 end
 
 if (exist('strsplit'))
     cols = strsplit(header, delim);
 else
-    cols = regexp(header, '\t*([^\t]*)\t*', 'tokens');
+    cols = regexp(header, [delim '*([^' delim ']*)' delim '*'], 'tokens');
     cols = cellfun(@(x) x{:}, cols, 'uniformoutput', 0);
 end
 cols = cellfun(@encodevarname, cols, 'uniformoutput', 0);
 if (~isempty(cols))
-    body = textscan(fid, [repmat('%s\t', 1, length(cols) - 1), '%s'], 'delimiter', '\t');
+    body = textscan(fid, repmat('%s', 1, length(cols)), 'delimiter', delim);  % delim, not always a tab
     if (length(body) ~= length(cols))
         error('invalid tsv');
     end
@@ -89,4 +95,6 @@ if (~isempty(cols))
     end
 end
 
-fclose(fid);
+if (isnumeric(fid))  % in a .tsv.gz, fid holds the decompressed text
+    fclose(fid);
+end

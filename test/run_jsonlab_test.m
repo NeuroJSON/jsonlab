@@ -48,6 +48,8 @@ function run_jsonlab_test(tests)
 %                   and 'slabelac' in savebj/savejson/savemsgpack/jdataencode)
 %         'nifti': test the NIfTI-1/2 and JNIfTI functions (nii2jnii, jnii2nii, savenifti,
 %                   nifticreate, jnifticreate, niiaffine, loadjnifti, ...), see run_jnifty_test.m
+%         'units': unit tests of the functions the groups above do not reach (yaml2json,
+%                   jsonget/jsonset, loadbidstsv, HDF5, codecs, ...), see run_jsonlab_unit_test.m
 %
 % license:
 %     BSD or GPL version 3, see LICENSE_{BSD,GPLv3}.txt files for details
@@ -59,7 +61,7 @@ if (nargin == 0)
     tests = {'js', 'jso', 'bj', 'bjo', 'bjsoa', 'bjsoastr', 'bjsoaadv', ...
              'jmap', 'bmap', 'jpath', 'jdict', 'bugs', 'yaml', 'yamlopt', ...
              'xarray', 'schema', 'jdictadv', 'schemaadv', 'kind', 'jdictedge', ...
-             'jdata4', 'jdictcorner', 'jdreplace', 'specfix', 'msgpack', 'labelac', 'nifti'};
+             'jdata4', 'jdictcorner', 'jdreplace', 'specfix', 'msgpack', 'labelac', 'nifti', 'units'};
 end
 
 try
@@ -5965,4 +5967,12 @@ if (ismember('nifti', tests))
     fprintf('Test NIfTI/JNIfTI functions\n');
     fprintf(sprintf('%s\n', char(ones(1, 79) * 61)));
     run_jnifty_test;  % errors if any of its checks fails
+end
+
+%%
+if (ismember('units', tests))
+    fprintf(sprintf('%s\n', char(ones(1, 79) * 61)));
+    fprintf('Test the other JSONLab functions\n');
+    fprintf(sprintf('%s\n', char(ones(1, 79) * 61)));
+    run_jsonlab_unit_test;  % errors if any of its checks fails
 end

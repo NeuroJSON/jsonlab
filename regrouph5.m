@@ -77,7 +77,7 @@ if (isstruct(root))
         else
             for j = 1:length(root)
                 if (isstruct(root(j).(names{i})))
-                    data(j).(names{i}) = regrouph5(root(j).(names{i}));
+                    data(j).(names{i}) = regrouph5(root(j).(names{i}), varargin{:});
                 else
                     data(j).(names{i}) = root(j).(names{i});
                 end
@@ -87,6 +87,16 @@ if (isstruct(root))
 
     names = fieldnames(newnames);
     if (~isempty(dict))
+        % the indexed fields not in the list are kept as they are (they were dropped)
+        skipped = setdiff(names, dict);
+        for i = 1:length(skipped)
+            for j = newnames.(skipped{i})
+                dataname = sprintf('%s%d', skipped{i}, j);
+                for k = 1:length(root)
+                    data(k).(dataname) = root(k).(dataname);
+                end
+            end
+        end
         names = intersect(names, dict);
     end
 
@@ -98,7 +108,7 @@ if (isstruct(root))
                 dataname = sprintf('%s%d', names{i}, idx(j));
                 for k = 1:length(root)
                     if (isstruct(root(k).(dataname)))
-                        data(k).(dataname) = regrouph5(root(k).(dataname));
+                        data(k).(dataname) = regrouph5(root(k).(dataname), varargin{:});
                     else
                         data(k).(dataname) = root(k).(dataname);
                     end
@@ -117,7 +127,7 @@ if (isstruct(root))
             for k = 1:length(root)
                 obj = root(k).(sprintf('%s%d', names{i}, idx(j)));
                 if (isstruct(obj))
-                    data(k).(names{i}){j} = regrouph5(obj);
+                    data(k).(names{i}){j} = regrouph5(obj, varargin{:});
                 else
                     data(k).(names{i}){j} = obj;
                 end
@@ -126,9 +136,15 @@ if (isstruct(root))
         pos = firstpos.(names{i});
         len = length(fieldnames(data));
         data = orderfields(data, [1:pos, len, pos + 1:len - 1]);
-        try
-            data.(names{i}) = cell2mat(data.(names{i}));
-        catch
+        if (~any(cellfun(@ischar, data.(names{i}))))  % strings: {'a','b'} is not 'ab'
+            try
+                data.(names{i}) = cell2mat(data.(names{i}));
+            catch
+            end
         end
     end
+elseif (iscell(root))  % regroup the structs inside (a cell used to become an empty struct)
+    data = cellfun(@(x) regrouph5(x, varargin{:}), root, 'UniformOutput', false);
+else
+    data = root;
 end

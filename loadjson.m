@@ -195,8 +195,8 @@ if (~strcmp(backend, 'm') && exist('jdai_mex', 'file') == 3 && ...
     end
 end
 
-if (regexp(fname, '^\s*(?:\[.*\])|(?:\{.*\})\s*$', 'once'))
-    jsonstring = fname;
+if (~isempty(regexp(fname, '^\s*[\[\{][\s\S]*[\]\}]\s*$', 'once')) || (~isempty(fname) && all(isspace(fname))))
+    jsonstring = fname;  % JSON text (blanks only: no value), not a file name
 elseif (regexpi(fname, '^\s*(http|https|ftp|file)://'))
     if (jsonopt('Header', 0, opt))
         [status, jsonstring] = system(['curl --head "' fname '"']);

@@ -227,15 +227,23 @@ end
 % ==========================================================================
 
 function compressed = file_gzip_encode(data)
-% GZIP compression using file I/O with 'wbz' mode
+% GZIP compression using file I/O with 'wbz' mode (Octave) or gzip (MATLAB)
 
 data = uint8(data(:))';
 fname = tempname;
 gzfile = [fname '.gz'];
 
-fd = fopen(gzfile, 'wbz');
-fwrite(fd, data, 'uint8');
-fclose(fd);
+if (exist('OCTAVE_VERSION', 'builtin') ~= 0)
+    fd = fopen(gzfile, 'wbz');
+    fwrite(fd, data, 'uint8');
+    fclose(fd);
+else  % MATLAB's fopen has no 'z' mode: gzip a file
+    fd = fopen(fname, 'wb');
+    fwrite(fd, data, 'uint8');
+    fclose(fd);
+    gzip(fname);
+    delete(fname);
+end
 
 fd = fopen(gzfile, 'rb');
 compressed = fread(fd, [1 inf], 'uint8=>uint8');
@@ -244,7 +252,7 @@ delete(gzfile);
 
 % --------------------------------------------------------------------------
 function data = file_gzip_decode(compressed)
-% GZIP decompression using file I/O with 'rbz' mode
+% GZIP decompression using file I/O with 'rbz' mode (Octave) or gunzip (MATLAB)
 
 compressed = uint8(compressed(:))';
 fname = tempname;
@@ -254,9 +262,18 @@ fd = fopen(gzfile, 'wb');
 fwrite(fd, compressed, 'uint8');
 fclose(fd);
 
-fd = fopen(gzfile, 'rbz');
-data = fread(fd, [1 inf], 'uint8=>uint8');
-fclose(fd);
+if (exist('OCTAVE_VERSION', 'builtin') ~= 0)
+    fd = fopen(gzfile, 'rbz');
+    data = fread(fd, [1 inf], 'uint8=>uint8');
+    fclose(fd);
+else  % MATLAB's fopen has no 'z' mode: gunzip the file
+    outdir = tempname;
+    outfile = gunzip(gzfile, outdir);
+    fd = fopen(outfile{1}, 'rb');
+    data = fread(fd, [1 inf], 'uint8=>uint8');
+    fclose(fd);
+    rmdir(outdir, 's');
+end
 delete(gzfile);
 
 % ==========================================================================
@@ -264,20 +281,48 @@ delete(gzfile);
 % ==========================================================================
 
 function deflate_data = extract_deflate_from_zip(zipdata)
-% Extract raw DEFLATE stream from ZIP archive
+% Extract the raw DEFLATE stream of the first entry of a ZIP archive
 
 deflate_data = zipdata;
 if (length(zipdata) > 30 && zipdata(1) == 80 && zipdata(2) == 75 && ...
     zipdata(3) == 3 && zipdata(4) == 4)
-    fname_len = double(zipdata(27)) + double(zipdata(28)) * 256;
-    extra_len = double(zipdata(29)) + double(zipdata(30)) * 256;
-    comp_size = double(zipdata(19)) + double(zipdata(20)) * 256 + ...
-                double(zipdata(21)) * 65536 + double(zipdata(22)) * 16777216;
+    u16 = @(p) double(zipdata(p)) + double(zipdata(p + 1)) * 256;
+    u32 = @(p) u16(p) + u16(p + 2) * 65536;
+    method = u16(9);
+    fname_len = u16(27);
+    extra_len = u16(29);
+    comp_size = u32(19);
+    if (bitand(u16(7), 8) || comp_size == 0)
+        % the sizes follow the data (a data descriptor, as Java's zip writes
+        % them): take them from the central directory instead
+        cd = strfind(char(zipdata), char([80 75 1 2]));
+        if (~isempty(cd))
+            method = u16(cd(1) + 10);
+            comp_size = u32(cd(1) + 20);
+        end
+    end
     data_start = 31 + fname_len + extra_len;
     if (data_start + comp_size - 1 <= length(zipdata))
         deflate_data = zipdata(data_start:data_start + comp_size - 1);
     end
+    if (method == 0)  % stored, not deflated (incompressible data): make stored DEFLATE blocks
+        deflate_data = stored_blocks(deflate_data);
+    end
 end
+
+% --------------------------------------------------------------------------
+function out = stored_blocks(data)
+% a DEFLATE stream of stored (uncompressed) blocks of at most 65535 bytes
+data = uint8(data(:)');
+n = numel(data);
+nblock = max(1, ceil(n / 65535));
+out = cell(1, nblock);
+for b = 1:nblock
+    chunk = data((b - 1) * 65535 + 1:min(b * 65535, n));
+    len = numel(chunk);
+    out{b} = [uint8(b == nblock), typecast(uint16(len), 'uint8'), typecast(uint16(65535 - len), 'uint8'), chunk];
+end
+out = [out{:}];
 
 % --------------------------------------------------------------------------
 function zlib_data = wrap_zlib(deflate_data, original_data)

@@ -23,13 +23,18 @@ function data = transposemat(input)
 %
 
 if (isstruct(input))
-    data = structfun(@transposemat, input, 'UniformOutput', false);
+    if (numel(input) == 1)
+        data = structfun(@transposemat, input, 'UniformOutput', false);
+    else  % structfun takes only a scalar struct
+        data = arrayfun(@transposemat, input);
+    end
 elseif (iscell(input))
-    data = cellfun(@transposemat, input, 'UniformOutput', 'false');
+    data = cellfun(@transposemat, input, 'UniformOutput', false);  % false, not 'false'
 elseif (isa(input, 'containers.Map'))
+    data = input;
     allkeys = keys(input);
-    for i = 1:length(allkeys)
-        input(allkeys(i)) = transposemat(allkeys(i));
+    for i = 1:length(allkeys)  % the values, not the keys
+        data(allkeys{i}) = transposemat(input(allkeys{i}));
     end
 elseif (isnumeric(input) && (ndims(input) > 2 || all(size(input) > 1)))
     data = permute(input, ndims(input):-1:1);

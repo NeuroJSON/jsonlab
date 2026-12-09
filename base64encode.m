@@ -32,11 +32,16 @@ if (nargin == 0)
     error('you must provide at least 1 input');
 end
 
+if (isempty(varargin{1}))  % the Java encoder fails on no bytes
+    varargout{1} = '';
+    return
+end
+
 % Try built-in base64 encoder first
 if (isoctavemesh)
     try
         rawinput = varargin{1};
-        if (ischar(rawinput))
+        if (ischar(rawinput) || islogical(rawinput))  % typecast takes neither
             rawinput = uint8(rawinput);
         end
         input = typecast(rawinput(:)', 'uint8');
@@ -48,7 +53,7 @@ if (isoctavemesh)
 elseif (jdhasjava)
     try
         rawinput = varargin{1};
-        if (ischar(rawinput))
+        if (ischar(rawinput) || islogical(rawinput))  % typecast takes neither
             rawinput = uint8(rawinput);
         end
         input = typecast(rawinput(:)', 'uint8');

@@ -23,9 +23,13 @@ if (isempty(docstarts))
     jsonstr = line2json(lines);
 else
     documents = {};
-    docstarts = [docstarts length(lines) + 1];
+    % the text before the first "---" is a document too (it was dropped)
+    docstarts = [0 docstarts length(lines) + 1];
     for i = 1:length(docstarts) - 1
         doclines = lines(docstarts(i) + 1:docstarts(i + 1) - 1);
+        if (all(cellfun(@(x) isempty(regexprep(x, '^\s*(#.*)?$', '')), doclines)))
+            continue  % no content, e.g. before a leading "---"
+        end
         documents{end + 1} = line2json(doclines);
     end
     jsonstr = cell2str_join(documents, sprintf('\n'));
@@ -482,7 +486,29 @@ end
 
 % Inline object
 if (str(1) == '{' && str(end) == '}')
-    val = str;
+    % a flow mapping, {a: 1, "b": [2, 3]}: its keys and values converted as
+    % in a block mapping (returning it as-is left unquoted keys and values)
+    content = str(2:end - 1);
+    if (isempty(strtrim(content)))
+        val = '{}';
+        return
+    end
+    objItems = split_array(content);
+    formatted = cell(1, length(objItems));
+    for i = 1:length(objItems)
+        entry = strtrim(objItems{i});
+        pos = find_colon(entry);
+        if (pos == 0)  % a quoted key followed by ':' with no space, as in JSON
+            quoted = regexp(entry, '^("([^"\\]|\\.)*"|''[^'']*'')\s*:', 'match', 'once');
+            pos = numel(quoted);
+        end
+        if (pos > 0)
+            formatted{i} = ['"' escape_key(entry(1:pos - 1)) '":' val2json(strtrim(entry(pos + 1:end)))];
+        else  % a key with no value
+            formatted{i} = ['"' escape_key(entry) '":null'];
+        end
+    end
+    val = ['{' cell2str_join(formatted, ',') '}'];
     return
 end
 

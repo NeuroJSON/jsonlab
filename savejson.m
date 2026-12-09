@@ -407,6 +407,7 @@ elseif (isstruct(item))
     txt = struct2json(name, item, level, opt);
 elseif (ischar(item))
     if (~isempty(opt.compression) && numel(item) >= opt.compressstringsize)
+        opt.compressarraysize = 0;  % compressed whatever its length: plain, a char array is numbers
         txt = mat2json(name, item, level, opt);
     else
         txt = str2json(name, item, level, opt);

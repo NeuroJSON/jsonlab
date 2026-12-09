@@ -35,6 +35,11 @@ if (nargin == 0)
     error('you must provide at least 1 input');
 end
 
+if (isempty(varargin{1}))  % no text: no bytes (the Java decoder fails on it)
+    output = uint8([]);
+    return
+end
+
 % Try built-in JVM-based base64 decoder first (MATLAB with JVM only;
 % Octave's base64_decode is doubles-oriented, so we skip it here and use
 % the manual byte-oriented decoder as Octave's native path below).

@@ -47,7 +47,7 @@ function json = jsonset(fname, mmap, varargin)
 %
 
 if (ischar(fname) || isa(fname, 'string'))
-    if (regexp(fname, '^\s*(?:\[.*\])|(?:\{.*\})\s*$', 'once'))
+    if (regexp(fname, '^\s*[\[\{][\s\S]*[\]\}]\s*$', 'once'))
         inputstr = fname;
     else
         if (~exist('memmapfile', 'file'))

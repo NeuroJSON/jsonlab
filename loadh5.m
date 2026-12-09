@@ -115,7 +115,8 @@ if (exist('OCTAVE_VERSION', 'builtin') ~= 0 && exist('h5info') == 0)
     end
 end
 
-if (isa(filename, 'H5ML.id'))
+ownloc = ~isa(filename, 'H5ML.id');  % a handle the caller opened stays open
+if (~ownloc)
     loc = filename;
 else
     try
@@ -162,7 +163,8 @@ try
             [name, value, attr, records] = load_member(rootgid, dname, opt, regexprep(fileparts(rootpath), '^/$', ''));
             if (nargout > 0)
                 varargout{1} = members2struct({name}, {value});
-            elseif (nargout > 1)
+            end
+            if (nargout > 1)  % was an elseif, never reached
                 varargout{2} = members2struct({name}, {attr});
             end
             H5G.close(rootgid);
@@ -172,9 +174,13 @@ try
         outputs = {data, meta};
         varargout(1:nout) = outputs(1:nout);
     end
-    H5F.close(loc);
+    if (ownloc)
+        H5F.close(loc);
+    end
 catch ME
-    H5F.close(loc);
+    if (ownloc)
+        H5F.close(loc);
+    end
     rethrow(ME);
 end
 
@@ -189,7 +195,8 @@ end
 if (jsonopt('Regroup', 0, opt))
     if (nargout >= 1)
         varargout{1} = regrouph5(varargout{1});
-    elseif (nargout >= 2)
+    end
+    if (nargout >= 2)  % was an elseif, never reached
         varargout{2} = regrouph5(varargout{2});
     end
 end
