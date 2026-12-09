@@ -444,7 +444,7 @@ classdef jdict < handle
                             trackpath = [trackpath '.' escapedonekey];
                             % check if next operation is () for indexing the result
                             if (i < oplen && strcmp(idxkey(i + 1).type, '()') && ~isempty(idxkey(i + 1).subs))
-                                subsargs = struct('type', '()', 'subs', idxkey(i + 1).subs);
+                                subsargs = struct('type', '()', 'subs', {idxkey(i + 1).subs});  % ({}: kept a cell)
                                 val = subsref(val, subsargs);
                                 i = i + 2;
                                 continue
@@ -869,6 +869,13 @@ classdef jdict < handle
                     opcell{i} = obj.call_('jsonpath', opcell{i}, idx.subs, opcell{i + 1});
                 else
                     try
+                        if (strcmp(idx.type, '()') && isstruct(opcell{i}) && isstruct(opcell{i + 1}))
+                            % an element that gained a field (j.s(2).y = 5): the array gets it too
+                            newfields = setdiff(fieldnames(opcell{i + 1}), fieldnames(opcell{i}));
+                            for fi = 1:length(newfields)
+                                [opcell{i}.(newfields{fi})] = deal([]);
+                            end
+                        end
                         if (obj.flags__.isoctave_) && (ismap_(obj.flags__, opcell{i}))
                             opcell{i}(idx.subs) = opcell{i + 1};
                         else
@@ -1419,8 +1426,16 @@ classdef jdict < handle
                 % build idxkey array for subsasgn
                 idxkey = struct('type', {}, 'subs', {});
                 for k = 1:length(parts)
-                    idxkey(k).type = '.';
-                    idxkey(k).subs = parts{k};
+                    % "name[1][2]": the member, then its 0-based items (a key "[1]" made a map)
+                    tok = regexp(parts{k}, '^(?<name>.*?)(?<idx>(\[\d+\])*)$', 'names', 'once');  % (Octave drops empty tokens)
+                    if (~isempty(tok.name))
+                        idxkey(end + 1).type = '.';
+                        idxkey(end).subs = tok.name;
+                    end
+                    for n = str2double(regexp(tok.idx, '\d+', 'match'))
+                        idxkey(end + 1).type = '()';
+                        idxkey(end).subs = {n + 1};
+                    end
                 end
 
                 % call subsasgn on root object
@@ -1668,13 +1683,17 @@ function [subschema, errs] = getsubschema_(dataschema, datapath)
         return
     end
     parts = regexp(datapath, '(?<!\\)\.', 'split');
+    if (numel(parts) == 1)  % "$[1]": no member, an item (it got the whole schema)
+        subschema = jsonschema(dataschema, [], 'getsubschema', datapath);
+        return
+    end
     for d = 2:length(parts)
         ps = jsonschema(dataschema, [], 'getsubschema', strjoin(parts(1:d), '.'));
         if isempty(ps) && (isa(subschema, 'containers.Map') ||  isa(subschema, 'dictionary')) && isKey(subschema, 'additionalProperties') && isequal(subschema('additionalProperties'), false)
             errs = {sprintf('"%s" does not allow property "%s"', strjoin(parts(1:d - 1), '.'), parts{d})};
             return
         end
-        if d < length(parts) && ~isempty(ps) && (isa(subschema, 'containers.Map') ||  isa(subschema, 'dictionary')) && isKey(ps, 'type') && ismember(ps('type'), {'integer', 'number', 'string', 'boolean'})
+        if d < length(parts) && ~isempty(ps) && (isa(ps, 'containers.Map') ||  isa(ps, 'dictionary')) && isKey(ps, 'type') && ismember(ps('type'), {'integer', 'number', 'string', 'boolean'})
             errs = {sprintf('"%s" expects "%s"', strjoin(parts(1:d), '.'), ps('type'))};
             return
         end

@@ -1007,6 +1007,26 @@ if (ismember('jdict', tests))
             check(['jdict ' asg{k, 1} ': ' err.message], false);
         end
     end
+    forms = {
+             'a struct-array field indexed', 'j = jdict(struct(''s'', struct(''x'', {1, 2, 3}))); v = j.s.x(2); assert(isequal(v.v(), 2))'
+             'a field of an empty struct array', 'j = jdict(struct(''e'', struct(''x'', {}))); v = j.e.x; assert(isempty(v.v()))'
+             'a missing map key', 'j = jdict(containers.Map({''k''}, {1})); v = j.nokey; assert(isempty(v.v()))'
+             'an attribute set at depth', 'j = jdict(struct(''a'', struct(''b'', [1 2]))); j.a.b{''units''} = ''mm''; assert(strcmp(j.a.b{''units''}, ''mm''))'
+             'a guarded item assignment', 'j = jdict([1 2 3], ''schema'', struct(''type'', ''array'', ''items'', struct(''type'', ''number''))); j(2) <= 5; assert(isequal(j.v(), [1 5 3]))'
+             'a guarded nested assignment', 'j = jdict(struct(''a'', struct(''n'', 1)), ''schema'', struct(''type'', ''object'')); j.a.n <= 2; assert(j.a.n.v() == 2)'
+             'a cell {} assignment', 'j = jdict(struct(''c'', {{1, 2}})); j.c{2} = ''x''; assert(strcmp(j.c.v(2).v(), ''x''))'
+             'a new field of one element', 'j = jdict(struct(''s'', struct(''x'', {1, 2}))); j.s(2).y = 5; s = j.s.v(); assert(s(2).y == 5 && isempty(s(1).y))'
+             'a guarded item assignment of a wrong type', 'j = jdict([1 2], ''schema'', struct(''type'', ''array'', ''items'', struct(''type'', ''number''))); try, j(2) <= ''x''; ok = false; catch, ok = true; end; assert(ok)'
+             'a deep JSONPath read', 'j = jdict(struct(''a'', struct(''b'', {{1, struct(''c'', 2)}}))); v = j.(''$.a.b[1].c''); assert(isequal(v.v(), 2))'
+            };
+    for k = 1:size(forms, 1)
+        try
+            eval(forms{k, 2});
+            check(['jdict ' forms{k, 1}], true);
+        catch err
+            check(['jdict ' forms{k, 1} ': ' err.message], false);
+        end
+    end
     try  % assignments validated by a schema
         sch = struct('type', 'object', 'properties', struct('n', struct('type', 'number', 'minimum', 0), ...
                                                             'l', struct('type', 'array', 'items', struct('type', 'number'))));

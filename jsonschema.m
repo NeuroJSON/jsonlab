@@ -1384,6 +1384,10 @@ tokens = regexp(path, '(?:\\.|[^\.\[]+|\[\d+\])', 'match');
 
 for i = 1:length(tokens)
     tok = tokens{i};
+    if (~isstruct(subschema) && ~isa(subschema, 'containers.Map'))  % (nothing found a step before)
+        subschema = [];
+        return
+    end
 
     % Resolve $ref if present
     if (isstruct(subschema))
