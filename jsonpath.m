@@ -80,7 +80,7 @@ pathname = regexprep(pathname, '^\.+', '');
 
 if (strcmp(pathname, '$'))
     obj = input;
-elseif (regexp(pathname, '$\d+'))
+elseif (~isempty(regexp(pathname, '^\$\d+$', 'once')))  % $k: the k-th root (0-based)
     obj = input(str2double(pathname(2:end)) + 1);
 elseif (~isempty(regexp(pathname, '^\[[-0-9\*:]+\]$', 'once')) || iscell(input))
     arraystr = pathname(2:end - 1);

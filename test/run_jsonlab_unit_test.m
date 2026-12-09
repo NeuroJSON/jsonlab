@@ -2778,6 +2778,14 @@ if (ismember('gaps', tests))
             fprintf('    %s\n', err.message);
         end
         check(['jdatadecode (raw) ' J{i, 1}], ok);
+        try  % not recursive: the annotated sizes and shapes seen by the array decoder itself
+            d = jdatadecode(loadjson(J{i, 2}, 'JDataDecode', 0), 'Recursive', 0);
+            ok = J{i, 3}(d) || isstruct(d);
+        catch err
+            ok = false;
+            fprintf('    %s\n', err.message);
+        end
+        check(['jdatadecode (not recursive) ' J{i, 1}], ok);
     end
     try
         d = jdatadecode(loadjson('{"a":{"_ArrayType_":"double","_ArraySize_":[1,2],"_ArrayData_":[1,2]}}', 'JDataDecode', 0), 'Recursive', 0);
@@ -3046,6 +3054,9 @@ if (ismember('gaps', tests))
         check('jsonpath an encoded key in a map', isequal(jsonpath(m, '$.x0x5F_a_'), 1));
         m2 = jsonpath(m, '$.b', 5);
         check('jsonpath assigns into a map', isequal(m2('b'), 5));
+        check('jsonpath $k: the k-th root of a numeric array', isequal(jsonpath([10 20 30], '$1'), 20));
+        check('jsonpath $k: a struct array element, then a member', isequal(jsonpath(struct('a', {1, 2}), '$1.a'), 2));
+        check('jsonpath $k with more digits', isequal(jsonpath(1:12, '$10'), 11));
         d = jdreplace({struct('a', 1)});
         check('jdreplace without records', isequal(d{1}.a, 1));
         d = jdreplace(struct('a', 1));
