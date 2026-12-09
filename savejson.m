@@ -789,6 +789,9 @@ if (F > 0)
         for i = find(other(:))'
             [e, ~] = ind2sub([F, N], i);
             if (strcmp(names{e}, bsf))
+                if (~ischar(C{i}))  % _ByteStream_ bytes: Base64 text in JSON (as in a scalar struct)
+                    C{i} = char(base64encode(uint8(C{i}(:)')));
+                end
                 V{i} = str2json(names{e}, C{i}, levelInner, opt);
             else
                 V{i} = obj2json(names{e}, C{i}, levelInner, opt);

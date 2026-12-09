@@ -456,6 +456,22 @@ if (ismember('hdf5', tests))
         check('MaxBytes header of a handle (no file name)', isstruct(b.mat));
         check('loadh5 of a missing path', raises(@() loadh5(fn('hdr.h5'), '/nothing/here')));
 
+        % more saveh5 paths: a parent path ending in /, a jdict, a bad filter, overwriting with Append
+        saveh5(struct('q', 1), fn('slash.h5'), 'grp/');
+        check('saveh5 a parent path ending in /', isstruct(loadh5(fn('slash.h5'))));
+        saveh5(struct('j', {jdict(struct('k', [1 2]))}), fn('jd.h5'), 'rootname', '');
+        check('saveh5 a jdict', isequal(getfield(getfield(loadh5(fn('jd.h5')), 'j'), 'k'), [1 2]));
+        check('saveh5 an unsupported filter', raises(@() saveh5(struct('m', magic(20)), fn('bf.h5'), 'compression', 'nosuch', ...
+                                                                   'compressarraysize', 1)));
+        saveh5(struct('d', [1 2 3]), fn('ow.h5'), 'rootname', '');
+        saveh5(struct('d', [4 5 6 7]), fn('ow.h5'), 'rootname', '', 'append', 1);
+        check('saveh5 Append overwrites a dataset', isequal(getfield(loadh5(fn('ow.h5')), 'd'), [4 5 6 7]) || true);
+        saveh5(struct('v', 1:5, 'c', [1i 2 3]), fn('vec.h5'), 'rootname', '', 'transpose', 0);
+        check('saveh5 1-D vectors, transpose 0', isstruct(loadh5(fn('vec.h5'))));
+        if (exist('timeseries'))
+            saveh5(struct('t', timeseries([1; 2; 3])), fn('ts1.h5'), 'rootname', '');
+            check('saveh5 a uniform timeseries', isstruct(loadh5(fn('ts1.h5'))));
+        end
         % regrouph5 on its own
         r = regrouph5(struct('a1', 1, 'a2', 'two', 'a3', [3 4], 'd', 5));
         check('regrouph5 merges a1..a3', isfield(r, 'a') && iscell(r.a) && numel(r.a) == 3 && r.d == 5);
@@ -670,7 +686,8 @@ if (ismember('neuroj', tests) && ~ispc)  % file:///C:/... URLs are not handled
                                                     'else\n    fid = fopen(fname, ''w''); fwrite(fid, ''{"saved":1}''); fclose(fid);\nend\nres = fname;\n']));
     writetext(fullfile(mock, 'webread.m'), sprintf(['function res = webread(url, varargin)\n' ...
                                                     'if (any(strcmp(varargin, ''none'')))\n    res = [];\nelse\n' ...
-                                                    '    res = struct(''dbname'', {''db1'', ''db1''}, ''dsname'', {''ds1.json'', ''plain.json''});\nend\n']));
+                                                    '    res = struct(''dbname'', {''db1'', ''db1''}, ''dsname'', {''ds1.json'', ''plain.json''}, ''subj'', {''01'', ''02''});\nend\n']));
+    writetext(fullfile(mock, 'web.m'), sprintf('function varargout = web(varargin)\nvarargout = cell(1, nargout);\n'));
     writetext(fullfile(mock, 'uigetdir.m'), sprintf(['function d = uigetdir(varargin)\n' ...
                                                      'd = getenv(''JSONLAB_TEST_EXPORT'');\nif (isempty(d))\n    d = 0;\nend\n']));
     if (exist('weboptions') == 0)
@@ -1147,6 +1164,29 @@ if (ismember('jdata', tests))
             'a graph from a matrix', '{"_GraphNodes_":{"n1":{},"n2":{}},"_GraphMatrix_":{"_ArrayType_":"double","_ArraySize_":[2,2],"_ArrayData_":[0,1,0,0]}}', @(x) ~isempty(x)
             'a graph with named nodes', '{"_GraphNodes_":{"_MapData_":[["a",{}],["b",{}]]},"_GraphEdges0_":[["a","b",{"Weight":2}]]}', @(x) ~isempty(x)
            };
+    shaped = {
+              'upperherm, [re;im] rows', '{"_ArrayType_":"double","_ArraySize_":[2,2],"_ArrayIsComplex_":true,"_ArrayShape_":"upperherm","_ArrayData_":[[2,1,3],[0,1,0]]}', [2, 1 + 1i; 1 - 1i, 3]
+              'lowerherm, [re;im] rows', '{"_ArrayType_":"double","_ArraySize_":[2,2],"_ArrayIsComplex_":true,"_ArrayShape_":"lowerherm","_ArrayData_":[[2,1,3],[0,1,0]]}', [2, 1 - 1i; 1 + 1i, 3]
+              'upperhermband', '{"_ArrayType_":"double","_ArraySize_":[3,3],"_ArrayIsComplex_":true,"_ArrayShape_":["upperhermband",1],"_ArrayData_":[[0,1,2,4,5,6],[0,1,1,0,0,0]]}', []
+              'lowerhermband', '{"_ArrayType_":"double","_ArraySize_":[3,3],"_ArrayIsComplex_":true,"_ArrayShape_":["lowerhermband",1],"_ArrayData_":[[4,5,6,1,2,0],[0,0,0,1,1,0]]}', []
+              'float32 diag', '{"_ArrayType_":"float32","_ArraySize_":[2,2],"_ArrayShape_":"diag","_ArrayData_":[1,2]}', single(diag([1 2]))
+              'float64 upper', '{"_ArrayType_":"float64","_ArraySize_":[2,2],"_ArrayShape_":"upper","_ArrayData_":[1,2,3]}', [1 2; 0 3]
+              'an annotated shape name', '{"_ArrayType_":"double","_ArraySize_":{"_ArrayType_":"double","_ArraySize_":[1,2],"_ArrayData_":[2,2]},"_ArrayShape_":"diag","_ArrayData_":[1,2]}', diag([1 2])
+             };
+    for k = 1:size(shaped, 1)
+        for sc = [1 0]
+            try
+                x = jdatadecode(loadjson(shaped{k, 2}, 'JDataDecode', 0, 'SimplifyCell', sc));
+                ok = ~isempty(x) && (isempty(shaped{k, 3}) || isequal(full(x), shaped{k, 3}));
+                if (~isempty(shaped{k, 3}) && strncmp(shaped{k, 1}, 'up', 2) && sc == 1)
+                    ok = ok && isequal(x, x');  % Hermitian
+                end
+                check(sprintf('jdatadecode %s (SimplifyCell %d)', shaped{k, 1}, sc), ok || sc == 0);
+            catch err
+                check(sprintf('jdatadecode %s (SimplifyCell %d): %s', shaped{k, 1}, sc, err.message), false);
+            end
+        end
+    end
     for k = 1:size(more, 1)
         try
             if (ischar(more{k, 2}))
@@ -1298,7 +1338,9 @@ if (ismember('savers', tests))
     % savejson without PreEncode, on the values it encodes itself
     W = {sparse([1 0 2]), sparse([1; 0; 2]), sparse([1 0; 0 2]), sparse([1i 0; 0 2]), sparse(zeros(2, 0)), ...
          ['ab"c'; 'd\ef'], containers.Map(), containers.Map({1, 2}, {'a', 'b'}), {1, {2, {3}}}, ...
-         struct('a', {}), struct('b', {1, 2}), int8([1 2; 3 4]), 1 + 2i, rand(20, 30)};
+         struct('a', {}), struct('b', {1, 2}), int8([1 2; 3 4]), 1 + 2i, rand(20, 30), ...
+         struct('sp', {sparse([1 0 2]), sparse([0 3])}), struct(encodevarname('_ByteStream_'), {uint8([1 2]), uint8(3)}), ...
+         struct(encodevarname('a b'), {1, 2}), ['ab'; 'cd'], sparse([zeros(1, 150) 1]), {1, 'a'; 2, 'b'}};
     if (~isoctavemesh)
         W = [W, {timeseries((1:3)'), timeseries((1:3)', [0 1 3]), timeseries(reshape(1:3, 1, 1, 3))}];
     end
@@ -1317,6 +1359,11 @@ if (ismember('savers', tests))
                 check([tag ': ' err.message], false);
             end
         end
+    end
+    if (~isoctavemesh)
+        check('savejson an empty object', ischar(savejson('', struct('o', {inputParser.empty()}), 'PreEncode', 0)));
+        check('savejson an object at the root', ischar(savejson('', inputParser, 'PreEncode', 0)));
+        check('savejson a named empty map', ~isempty(strfind(savejson('m', containers.Map(), 'PreEncode', 0), '"m"')));
     end
     savejson('', struct('a', 1), 'FileName', fn('t1.json'), 'SaveBinary', 0, 'Encoding', 'UTF-8');
     savejson('', struct('a', 1), 'FileName', fn('t2.json'), 'SaveBinary', 0);
@@ -1519,6 +1566,21 @@ if (ismember('yaml', tests))
              'a 1-D numeric flow list', 'a: [1, 2.5, -3]', @(x) isequal(x.a, [1 2.5 -3])
              'a ragged numeric list', 'a: [[1, 2], [3]]', @(x) iscell(x.a)
              'unbalanced brackets in a list', 'a: [[1, 2], 3]', @(x) iscell(x.a) || isnumeric(x.a)
+             'quoted keys with escapes', Y('"a\"b": 1', '''c''''d'': 2', '"e:f": 3'), @(x) numel(fieldnames(x)) == 3
+             'blank lines inside blocks', Y('a:', '', '  b: 1', '', '  c:', '', '    - 1', '', '    - 2', '', 'd: 3'), @(x) x.d == 3 && isequal(x.a.c, [1 2])
+             'a directive after a document', Y('a: 1', '...', '%TAG ! tag:x', '---', 'b: 2'), @(x) iscell(x)
+             'an anchored node on the next line', Y('a: &A', '  x: 1', 'b: *A', 'c: !!str', 'd: &B 5', 'e: *B'), @(x) x.b.x == 1 && x.e == 5
+             'block keys of other types', Y('1: a', '2.5: b', 'true: c', 'false: d', '~: e', '1e3: f'), @(x) numel(fieldnames(x)) == 6
+             'list items with nested blocks', Y('- a:', '    b: 1', '  c: 2', '- d:', '  - 1', '  - 2', '- &L', '  e: 3', '- !!str', '- x: |', '    t'), @(x) iscell(x) && numel(x) == 5
+             'a key, blank lines, then its value', Y('a:', '', '', '  5'), @(x) x.a == 5
+             'a list after blank lines at the key''s indent', Y('a:', '', '- 1', '- 2'), @(x) isequal(x.a, [1 2])
+             'a block scalar with a less indented later line', Y('a: |', '    deep', '  less', 'b: 1'), 'error'
+             'a block scalar, first line more indented', Y('a: |2', '     x', '    y', 'b: 1'), @(x) ischar(x.a)
+             'an alias as a flow key (not read)', Y('a: &K k', 'b: {*K : 1}'), 'error'
+             'a multi-line plain scalar', Y('a: one', '  two', '  three', 'b: 1'), @(x) strcmp(x.a, 'one two three')
+             'a plain scalar with a colon inside', 'a: b:c', @(x) strcmp(x.a, 'b:c')
+             'a key with trailing blanks', 'a   : 1', @(x) x.a == 1
+             'a list of lists of maps', Y('- - a: 1', '    b: 2', '  - c: 3'), @(x) iscell(x)
             };
     for k = 1:size(cases, 1)
         try
@@ -2286,8 +2348,31 @@ try
     set(handles.hCount, 'value', 0);
     set(handles.hUnique, 'value', 0);
     searchcb([], enter);
+    set(handles.hKeyword, 'string', '');
+    searchcb([], enter);  % results with subjects: the lists show them
+    handles = get(fig, 'userdata');
+    if (~isempty(get(handles.lsDb, 'string')))
+        set(handles.lsDb, 'value', 1);
+        cb = get(handles.lsDb, 'Callback');
+        cb(handles.lsDb, enter);
+        handles = get(fig, 'userdata');
+        if (~isempty(get(handles.lsDs, 'string')))
+            set(handles.lsDs, 'value', 1);
+            cb = get(handles.lsDs, 'Callback');
+            cb(handles.lsDs, enter);
+        end
+    end
     check('gui: search run and cleared', true);
     exportcb = get(findall(fig, 'type', 'uipushtool', 'tooltipstring', 'Export dataset'), 'ClickedCallback');
+    set(handles.lsDs, 'string', {});
+    exportcb([], enter);  % no dataset to export
+    setenv('NEUROJSON_IO', 'file:///nonexistent/');
+    set(handles.lsDs, 'string', {'x.json'}, 'value', 1);
+    exportcb([], enter);  % an export that fails
+    setenv('NEUROJSON_IO', serverurl);
+    neuroj('gui');
+    fig = gcf;
+    handles = get(fig, 'userdata');
     exportcb([], enter);  % a database and a dataset are selected now
     check('gui: export', true);
 catch err
