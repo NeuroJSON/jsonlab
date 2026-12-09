@@ -13,7 +13,7 @@ function jnii = loadjnifti(filename, varargin)
 %        inputfile: the output file name to the JNIfTI or NIFTI-1/2 file
 %                *.bnii for binary JNIfTI file
 %                *.jnii for text JNIfTI file
-%                *.nii  for NIFTI-1/2 files
+%                *.nii, *.nii.gz, *.hdr/*.img for NIFTI-1/2 files (no JSONLab needed)
 %        options: (optional) if loading from a .bnii file, please see the options for
 %               loadbj.m (part of JSONLab); if loading from a .jnii, please see the
 %               supported options for loadjson.m (part of JSONLab).
@@ -42,16 +42,19 @@ if (nargin < 1)
     error('you must provide data and output file name');
 end
 
-if (~exist('savejson', 'file'))
+if (regexp(filename, '\.([Nn][Ii][Ii]|[Hh][Dd][Rr]|[Ii][Mm][Gg])(\.[Gg][Zz])*$'))  % needs no JSONLab
+    jnii = nii2jnii(filename, 'jnii', varargin{:});
+    return
+end
+
+if (~exist('loadjson', 'file'))
     error('you must first install JSONLab from https://github.com/NeuroJSON/jsonlab/');
 end
 
-if (regexp(filename, '\.nii$'))
-    jnii = nii2jnii(filename, 'jnii');
-elseif (regexp(filename, '\.jnii$'))
+if (regexp(filename, '\.jnii$'))
     jnii = loadjson(filename, varargin{:});
 elseif (regexp(filename, '\.bnii$'))
     jnii = loadbj(filename, varargin{:});
 else
-    error('file suffix must be .jnii for text JNIfTI, .bnii for binary JNIfTI or .nii for NIFTI-1/2 files');
+    error('file suffix must be .jnii for text JNIfTI, .bnii for binary JNIfTI, or .nii/.nii.gz/.hdr/.img for NIFTI-1/2 files');
 end

@@ -46,6 +46,8 @@ function run_jsonlab_test(tests)
 %         'labelac': test the labelac and slabelac codecs for label arrays (labelacencode,
 %                   labelacdecode, slabelacencode, slabelacdecode, and Compression 'labelac'
 %                   and 'slabelac' in savebj/savejson/savemsgpack/jdataencode)
+%         'nifti': test the NIfTI-1/2 and JNIfTI functions (nii2jnii, jnii2nii, savenifti,
+%                   nifticreate, jnifticreate, niiaffine, loadjnifti, ...), see run_jnifty_test.m
 %
 % license:
 %     BSD or GPL version 3, see LICENSE_{BSD,GPLv3}.txt files for details
@@ -57,7 +59,7 @@ if (nargin == 0)
     tests = {'js', 'jso', 'bj', 'bjo', 'bjsoa', 'bjsoastr', 'bjsoaadv', ...
              'jmap', 'bmap', 'jpath', 'jdict', 'bugs', 'yaml', 'yamlopt', ...
              'xarray', 'schema', 'jdictadv', 'schemaadv', 'kind', 'jdictedge', ...
-             'jdata4', 'jdictcorner', 'jdreplace', 'specfix', 'msgpack', 'labelac'};
+             'jdata4', 'jdictcorner', 'jdreplace', 'specfix', 'msgpack', 'labelac', 'nifti'};
 end
 
 try
@@ -5955,4 +5957,12 @@ if (ismember('labelac', tests))
     dec = jdatadecode(enc);
     test_jsonlab('slabelac jdataencode tiles', @savejson, iscell(enc.seg.(encodevarname('_ArrayZipData_'))) && isequal(dec.seg, seg), '[true]', 'compact', 1);
     clear mask z x y zz s seg data same opt enc dec;
+end
+
+%%
+if (ismember('nifti', tests))
+    fprintf(sprintf('%s\n', char(ones(1, 79) * 61)));
+    fprintf('Test NIfTI/JNIfTI functions\n');
+    fprintf(sprintf('%s\n', char(ones(1, 79) * 61)));
+    run_jnifty_test;  % errors if any of its checks fails
 end

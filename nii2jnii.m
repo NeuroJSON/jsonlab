@@ -254,7 +254,8 @@ if (isnii == 0 && ~isempty(regexp(filename, '\.[Gg][Zz]$', 'once')))
     gzdata = gzipdecode(input);
     nii.img = typecast(gzdata(1:imgbytenum), nii.datatype);
 else
-    if (~exist('gzdata', 'var'))
+    % gzdata holds the header file: the voxels are in it only for a single .nii
+    if (~exist('gzdata', 'var') || ~isnii)
         fid = fopen(filename, 'rb');
         if (isnii)
             fseek(fid, nii.hdr.vox_offset, 'bof');

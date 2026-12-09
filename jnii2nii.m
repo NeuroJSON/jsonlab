@@ -82,9 +82,8 @@ end
 nii.hdr = nifticreate(jnii.NIFTIData, niiformat);
 nii.img = jnii.NIFTIData;
 
-if (isfield(jnii.NIFTIHeader, 'NIIHeaderSize'))
-    nii.hdr.sizeof_hdr  = bytematch(jnii.NIFTIHeader, 'NIIHeaderSize', nii.hdr.sizeof_hdr);
-end
+% sizeof_hdr (NIIHeaderSize) is that of the format chosen above, not copied:
+% a stale 348 on a NIfTI-2 header (or 540 on NIfTI-1) makes a corrupt file
 if (isfield(nii.hdr, 'data_type'))
     nii.hdr.data_type   = bytematch(jnii.NIFTIHeader, 'A75DataTypeName', nii.hdr.data_type);
     nii.hdr.db_name = bytematch(jnii.NIFTIHeader, 'A75DBName', nii.hdr.db_name);

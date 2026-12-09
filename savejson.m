@@ -656,7 +656,11 @@ for j = 1:dim(2)
                         fval = escapejsonstring(fval, opt);
                     end
                     outcell{idx} = [inner, quote, dnames{e}, quote, ':', quote, fval, quote];
-                elseif (opt.nosubstruct_ && ischar(fval)) || strcmp(fname, byteStreamField)
+                elseif (opt.nosubstruct_ && ischar(fval)) || strcmp(fname, byteStreamField) || ...
+                        (~ischar(fval) && strcmp(fname, 'x0x5F_ByteStream_'))  % Octave keeps a leading _
+                    if (~ischar(fval))  % _ByteStream_ bytes (e.g. a NIfTI extension): Base64 text in JSON
+                        fval = char(base64encode(uint8(fval(:)')));
+                    end
                     outcell{idx} = str2json(fname, fval, levelInner, opt);
                 else
                     outcell{idx} = obj2json(fname, fval, levelInner, opt);

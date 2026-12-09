@@ -35,6 +35,8 @@ end
 header = memmapstream(uint8(zeros(1, headerlen + 4)), niiformat(format));
 header.sizeof_hdr = cast(headerlen, class(header.sizeof_hdr));
 header.datatype = cast(datatype.(class(img)), class(header.datatype));
+bitpix = struct('int8', 8, 'int16', 16, 'int32', 32, 'int64', 64, 'uint8', 8, 'uint16', 16, 'uint32', 32, 'uint64', 64, 'single', 32, 'double', 64);
+header.bitpix = cast(bitpix.(class(img)), class(header.bitpix));
 header.dim(1:end) = cast(1, class(header.dim));
 header.dim(1:ndims(img) + 1) = cast([ndims(img), size(img)], class(header.dim));
 header.pixdim(1:ndims(img) + 1) = cast(1, class(header.pixdim));

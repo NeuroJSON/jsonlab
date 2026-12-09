@@ -94,7 +94,7 @@ end
 
 buf = [buf, extbuf, typecast(img(:)', 'uint8')];
 
-if (nargout > 1 && nargin < 2)
+if (nargin < 2 || isempty(filename))  % bytestream=savenifti(img): no file
     bytestream = buf;
     return
 end
