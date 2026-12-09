@@ -50,9 +50,7 @@ nii.NIFTIHeader.Quatern.d =      nii0.hdr.quatern_d;
 nii.NIFTIHeader.QuaternOffset.x = nii0.hdr.qoffset_x;
 nii.NIFTIHeader.QuaternOffset.y = nii0.hdr.qoffset_y;
 nii.NIFTIHeader.QuaternOffset.z = nii0.hdr.qoffset_z;
-nii.NIFTIHeader.Affine(1, :) =    nii0.hdr.srow_x;
-nii.NIFTIHeader.Affine(2, :) =    nii0.hdr.srow_y;
-nii.NIFTIHeader.Affine(3, :) =    nii0.hdr.srow_z;
+nii.NIFTIHeader.Affine =         niiaffine(nii0.hdr);  % sform, else qform, else pixdim
 nii.NIFTIHeader.Name =           deblank(char(nii0.hdr.intent_name));
 nii.NIFTIHeader.NIIFormat =      deblank(char(nii0.hdr.magic));
 if (isfield(nii0.hdr, 'extension'))

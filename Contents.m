@@ -64,6 +64,7 @@
 %   niicodemap         - newval=niicodemap(name, value)
 %   niiformat          - niiheader=niiformat(format)
 %   niiheader2jnii     - nii = niiheader2jnii(nii0)
+%   niiaffine          - affine = niiaffine(niiheader)
 %   nifticreate        - header=nifticreate(img)
 %   jnifticreate       - jnii=jnifticreate(img,'header1',value1,...)
 %   savenifti          - savenifti(img, filename)
