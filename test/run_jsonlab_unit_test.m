@@ -1412,6 +1412,36 @@ if (ismember('savers', tests))
             end
         end
     end
+    extra = {
+             'a one-codec list', struct('m', magic(20)), {'Compression', {'zlib'}, 'CompressArraySize', 0}, @loadbj
+             'a long sparse row compressed', struct('s', sparse([zeros(1, 200) 1 2])), {'Compression', 'zlib', 'CompressArraySize', 0, 'PreEncode', 0}, @loadbj
+             'NestArray matrices in MessagePack', struct('m', magic(3), 'f', single([1.5 2; 3 4])), {'MessagePack', 1, 'NestArray', 1}, @loadmsgpack
+             'a large MessagePack array', struct('a', 1:70000), {'MessagePack', 1}, @loadmsgpack
+             'KeepType, big-endian', struct('i', int32([1 -2 300]), 'u', uint16(7)), {'KeepType', 1, 'Endian', 'B'}, @(b) loadbj(b, 'Endian', 'B')
+             'complex scalars, PreEncode 0', struct('c', 1 + 2i, 's', single(3 - 1i)), {'PreEncode', 0}, @loadbj
+             'complex scalars in MessagePack, PreEncode 0', struct('c', 1 + 2i), {'PreEncode', 0, 'MessagePack', 1}, @loadmsgpack
+             'Debug output of a nested array', struct('m', magic(3)), {'Debug', 1, 'NestArray', 1}, []
+            };
+    if (exist('zmat', 'file') == 2 || exist('zmat', 'file') == 3)
+        extra = [extra; {'blosc2 in a codec chain', struct('m', magic(40)), {'Compression', {'zlib', 'blosc2lz4'}, 'CompressArraySize', 0}, @loadbj}];
+    end
+    if (~isoctavemesh)
+        extra = [extra; {'a datetime of whole seconds', struct('t', datetime(2024, 1, 2, 3, 4, 5)), {'PreEncode', 0}, @loadbj; ...
+                         'a datetime before 1970', struct('t', datetime(1960, 1, 1)), {'PreEncode', 0}, @loadbj}];
+    end
+    for k = 1:size(extra, 1)
+        try
+            b = savebj('', extra{k, 2}, extra{k, 3}{:});
+            ok = ~isempty(b);
+            if (~isempty(extra{k, 4}))
+                d = extra{k, 4}(b);
+                ok = ok && (isstruct(d) || iscell(d));
+            end
+            check(['savebj ' extra{k, 1}], ok);
+        catch err
+            check(['savebj ' extra{k, 1} ': ' err.message], false);
+        end
+    end
     check('savebj labelac must be the first codec', raises(@() savebj('', uint8(ones(400, 1)), 'Compression', {'labelac', 'zlib'}, 'CompressArraySize', 0)));
     try
         d = loadbj(savebj('', struct('m', uint8(magic(20))), 'Compression', {'zlib', 'labelac'}, 'CompressArraySize', 0));
@@ -1600,6 +1630,15 @@ if (ismember('yaml', tests))
              'a plain scalar with a colon inside', 'a: b:c', @(x) strcmp(x.a, 'b:c')
              'a key with trailing blanks', 'a   : 1', @(x) x.a == 1
              'a list of lists of maps', Y('- - a: 1', '    b: 2', '  - c: 3'), @(x) iscell(x)
+             'a surrogate pair alone', 'a: "😀"', @(x) ischar(x.a)
+             'a bare ! tag', 'a: ! x', @(x) strcmp(x.a, 'x')
+             'a trailing comma in a flow list', 'a: [1, 2, ]', @(x) numel(x.a) >= 2
+             'an empty flow list with blanks', 'a: [ ]', @(x) isempty(x.a)
+             'merge keys (fast path)', Y('b: &B {k: 1}', 'c:', '  <<: *B', '  j: 2'), @(x) x.c.k == 1
+             'duplicate keys (fast path)', Y('a: 1', 'a: 2', 'b: 3'), @(x) x.b == 3
+             'JData annotations in a list', Y('l:', '  - _ArrayType_: double', '    _ArraySize_: [1, 2]', '    _ArrayData_: [5, 6]', '  - 3'), @(x) iscell(x.l) && isequal(x.l{1}, [5 6])
+             'JData annotations in nested lists', Y('l:', '  - - _ArrayType_: double', '      _ArraySize_: [1, 1]', '      _ArrayData_: [7]'), @(x) ~isempty(x.l)
+             'trailing blanks before a comment', 'a: word    # c', @(x) strcmp(x.a, 'word')
             };
     for k = 1:size(cases, 1)
         try

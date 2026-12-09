@@ -1756,15 +1756,13 @@ if (num < 16)
     val = char(uint8(num) + uint8(base0));
     return
 end
-val = I_(uint32(num), opt);
-if (val(1) > char(210))
-    num = uint32(num);
-    val = [char(210) data2byte(endiancheck(cast(num, 'uint32'), opt), 'uint8')];
-elseif (val(1) < char(209))
-    num = uint16(num);
-    val = [char(209) data2byte(endiancheck(cast(num, 'uint16'), opt), 'uint8')];
+% a 16- or a 32-bit length by its value (it went by I_'s marker: lengths over 65535, a
+% uint32 marker, were written as a saturated 16-bit 65535)
+if (num <= 65535)
+    val = [char(base1) data2byte(endiancheck(cast(num, 'uint16'), opt), 'uint8')];
+else
+    val = [char(base1 + 1) data2byte(endiancheck(cast(num, 'uint32'), opt), 'uint8')];
 end
-val(1) = char(val(1) - 209 + base1);
 
 %% -------------------------------------------------------------------------
 function val = I_(num, opt)
