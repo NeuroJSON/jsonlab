@@ -1393,8 +1393,8 @@ end
 
 function [names, types] = tablenames_(items)
 % _TableCols_/_TableRows_: names, or {"DataName": ..., "DataType": ...} records
-if (isstruct(items))
-    items = num2cell(items);
+if (isstruct(items) || isnumeric(items))
+    items = num2cell(items);  % (records, or numbers as names: one each)
 elseif (~iscell(items))
     items = {items};
 end

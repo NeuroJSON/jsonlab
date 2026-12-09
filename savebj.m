@@ -649,6 +649,9 @@ for f = 1:nfields
         val1 = allvals{r1};
     end
     ne = allvals(nonempty);
+    if (~all(cellfun(@(x) ~isnumeric(x) || isreal(x), ne)))
+        return  % (complex numbers: no SoA type; as records)
+    end
 
     % If all values are empty, treat as empty string field
     if (isempty(val1))

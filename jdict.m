@@ -785,19 +785,21 @@ classdef jdict < handle
 
             if (oplen >= 2 && ischar(idxkey(oplen - 1).subs) && strcmp(idxkey(oplen - 1).subs, 'v') && strcmp(idxkey(oplen).type, '()'))
                 % Handle .v(index) = value at any depth
-                if needvalidate
-                    tempobj.currentpath__ = datapath;
-                    le(tempobj, otherobj);
-                end
                 nextsubs = idxkey(oplen).subs;
                 if iscell(opcell{oplen})
-                    opcell{oplen} = builtin('subsasgn', opcell{oplen}, struct('type', '{}', 'subs', nextsubs), otherobj);
+                    newval = builtin('subsasgn', opcell{oplen}, struct('type', '{}', 'subs', nextsubs), otherobj);
                 elseif isstruct(opcell{oplen}) && isempty(fieldnames(opcell{oplen}))
                     % Empty struct with no fields - just replace
-                    opcell{oplen} = otherobj;
+                    newval = otherobj;
                 else
-                    opcell{oplen} = builtin('subsasgn', opcell{oplen}, struct('type', '()', 'subs', {nextsubs}), otherobj);
+                    newval = builtin('subsasgn', opcell{oplen}, struct('type', '()', 'subs', {nextsubs}), otherobj);
                 end
+                if needvalidate
+                    % (the value as changed, at its own path: an index into it is no member)
+                    tempobj.currentpath__ = buildpath_(obj.currentpath__, idxkey, oplen - 1);
+                    le(tempobj, newval);
+                end
+                opcell{oplen} = newval;
                 opcell{oplen + 1} = opcell{oplen};
             elseif (obj.flags__.isoctave_) && (ismap_(obj.flags__, opcell{oplen}))
                 if needvalidate

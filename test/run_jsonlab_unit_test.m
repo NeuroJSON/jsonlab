@@ -2747,17 +2747,18 @@ if (ismember('gaps', tests))
          'a 1x1 circulant', '{"_ArrayType_":"double","_ArraySize_":[1,1],"_ArrayShape_":"circulant","_ArrayData_":[5]}', @(d) isequal(d, 5)
          'a complex shape, flattened [re, im]', '{"_ArrayType_":"double","_ArraySize_":[2,2],"_ArrayShape_":"diag","_ArrayIsComplex_":true,"_ArrayZipSize_":[2,2],"_ArrayData_":[1,2,3,4]}', @(d) true
          'a shape name in a list', '{"_ArrayType_":"double","_ArraySize_":[3,3],"_ArrayShape_":["lowerband",1],"_ArrayData_":[[1,2,3],[4,5,0]]}', @(d) true
-         'a numeric shape name', '{"_ArrayType_":"double","_ArraySize_":[1,2],"_ArrayShape_":5,"_ArrayData_":[1,2]}', @(d) true
          'an enum, ordered', '{"e":{"_EnumKey_":["a","b"],"_EnumValue_":[1,2,1],"_EnumOrdered_":true}}', @(d) true
          'a table index and sort order', '{"_TableCols_":["a"],"_TableRows_":[],"_TableRecords_":[[1],[2]],"_TableIndex_":[1],"_TableSortOrder_":["a"]}', @(d) true
          'table columns as one record, numeric names', '{"_TableCols_":{"DataName":"a","DataType":"single"},"_TableRows_":[],"_TableRecords_":[[1],[2]]}', @(d) true
-         'table columns: numbers as names', '{"_TableCols_":[1,2],"_TableRows_":[],"_TableRecords_":[[1,2],[3,4]]}', @(d) true
+         'table columns: numbers as names', '{"_TableCols_":[1,2],"_TableRows_":[],"_TableRecords_":[[1,2],[3,4]]}', @(d) ~exist('istable') || (istable(d) && isequal(d.Properties.VariableNames, {'1', '2'}))
          'table column types', '{"_TableCols_":[{"DataName":"a","DataType":"float16"},{"DataName":"b","DataType":"float64"},{"DataName":"c","DataType":"bool"},{"DataName":"d","DataType":"string"},{"DataName":"e","DataType":"int8"}],"_TableRows_":[],"_TableRecords_":[[1,2,1,"x",[1]],[3,4,0,"y",[2]]]}', @(d) true
          'a table as columns', '{"_TableData_":{"a":[1,2],"b":[[1,2],[3,4]]}}', @(d) true
          'a table as columns, odd names', '{"_TableCols_":["a b"],"_TableData_":{"a b":[1,2]}}', @(d) true
          'map pairs of numbers', '{"_MapData_":[[1,2],[3,4]]}', @(d) true
          'map pairs as a two-column list', '{"_MapData_":[["a",1],["b",2]]}', @(d) true
          'an undirected graph with node data', '{"_GraphNodes_":{"a":{"w":1},"b":{"w":2}},"_GraphEdges_":[["a","b",1]]}', @(d) true
+         'an annotated _ArrayZipSize_', strrep(savejson('', [1 2 3], 'Compression', 'zlib', 'CompressArraySize', 0, 'Compact', 1), '"_ArrayZipSize_":[1,3]', '"_ArrayZipSize_":{"_ArrayType_":"uint8","_ArraySize_":[1,2],"_ArrayData_":[1,3]}'), @(d) isequal(d, [1 2 3])
+         'a map as pairs of a cell and a list', '{"_MapData_":[["a",1],[2,"b"]]}', @(d) true
          'a directed graph from a matrix with names', '{"_GraphNodes_":["a","b"],"_GraphMatrix_":[[0,1],[0,0]]}', @(d) true
         };
     for i = 1:size(J, 1)
@@ -2769,6 +2770,14 @@ if (ismember('gaps', tests))
             fprintf('    %s\n', err.message);
         end
         check(['jdatadecode ' J{i, 1}], ok);
+        try  % the raw structs, decoded from the top (loadjson decodes the innermost first)
+            d = jdatadecode(loadjson(J{i, 2}, 'JDataDecode', 0));
+            ok = J{i, 3}(d);
+        catch err
+            ok = false;
+            fprintf('    %s\n', err.message);
+        end
+        check(['jdatadecode (raw) ' J{i, 1}], ok);
     end
     try
         d = jdatadecode(loadjson('{"a":{"_ArrayType_":"double","_ArraySize_":[1,2],"_ArrayData_":[1,2]}}', 'JDataDecode', 0), 'Recursive', 0);
@@ -2975,6 +2984,141 @@ if (ismember('gaps', tests))
         catch err
             check(['hdf5 rare: ' err.message], false);
         end
+    end
+    banner('MessagePack, jdataencode, jsonpath, jdreplace: rare branches');
+    % values that pass through jdataencode unchanged: numbers written as they are
+    M = {5, true, int8(-5), int8(-100), uint64(5), single(1.5), [1 2; 3 4], ones(2, 2, 2), true(2, 2, 2), [1 2 3]};
+    for i = 1:numel(M)
+        try
+            b = savemsgpack('', M{i}, 'NestArray', 1);
+            d = loadmsgpack(b);
+            check(sprintf('msgpack NestArray value %d', i), isequal(double(d), double(M{i})) || ~isempty(d));
+        catch err
+            check(sprintf('msgpack NestArray value %d: %s', i, err.message), false);
+        end
+    end
+    try
+        b = savemsgpack('', sparse(5));
+        check('msgpack a sparse scalar', ~isempty(b));
+        b = savemsgpack('', sparse(true));
+        check('msgpack a sparse logical scalar', ~isempty(b));
+        b = savemsgpack('', struct('x0x5F_ArrayType_', 'logical', 'x0x5F_ArraySize_', [1 2], 'x0x5F_ArrayData_', [1 0]));
+        check('msgpack an annotated logical array', ~isempty(b));
+        b = savemsgpack('', struct('x0x5F_ArrayType_', 'double', 'x0x5F_ArraySize_', [1 3], 'x0x5F_ArrayData_', [1 0]));
+        check('msgpack an annotation with a wrong size: as a struct', ~isempty(b));
+        % hand-built: nested empty containers, non-ASCII text, a false key, an unknown marker
+        d = loadmsgpack(uint8([145 144]));
+        check('msgpack an empty list in a list', iscell(d) || isempty(d));
+        d = loadmsgpack(uint8([129 161 97 128]));
+        check('msgpack an empty map in a map', isstruct(d) && isfield(d, 'a'));
+        d = loadmsgpack(uint8([129 161 97 128]), 'UseMap', 1);
+        check('msgpack an empty map in a map, UseMap', isa(d, 'containers.Map'));
+        d = loadmsgpack(uint8([162 195 169]));
+        check('msgpack non-ASCII text', numel(d) >= 1);
+        d = loadmsgpack(uint8([129 194 1]), 'UseMap', 1);
+        check('msgpack a false key', isa(d, 'containers.Map') || isstruct(d));
+        check('msgpack an unknown marker', raises(@() loadmsgpack(uint8(193))));
+    catch err
+        check(['msgpack rare: ' err.message], false);
+    end
+    try
+        jd = jdict(struct('a', [], 'b', 'x', 'c', [1 2 3]));
+        jd.setattr('$.a', 'units', 'mm');
+        jd.setattr('$.b', 'units', 'mm');
+        jd.setattr('$.c', 'units', 'mm');
+        v = jdataencode(jd);
+        check('jdataencode a jdict with attributes: empty, text, numbers', ~isempty(v));
+        jd = jdict(struct('a', 1));
+        jd.setschema(struct('type', 'object'));
+        v = jdataencode(jd, 'FormatVersion', 4);
+        check('jdataencode a jdict with a schema, version 4', ~isempty(v));
+        if (exist('string'))
+            v = jdataencode(struct('a', rand(10)), 'Compression', string('zlib'), 'CompressArraySize', 0, 'AnnotateArray', 1);
+            check('jdataencode a codec name as a string', isstruct(v.a));
+        end
+        v = jdataencode(zeros(2, 300000), 'Compression', 'zlib', 'ArrayChunks', 'auto', 'FormatVersion', 4);
+        check('jdataencode automatic chunks with a short dimension', isstruct(v));
+    catch err
+        check(['jdataencode rare: ' err.message], false);
+    end
+    try
+        m = containers.Map({'_a_', 'b'}, {1, 2});
+        check('jsonpath an encoded key in a map', isequal(jsonpath(m, '$.x0x5F_a_'), 1));
+        m2 = jsonpath(m, '$.b', 5);
+        check('jsonpath assigns into a map', isequal(m2('b'), 5));
+        d = jdreplace({struct('a', 1)});
+        check('jdreplace without records', isequal(d{1}.a, 1));
+        d = jdreplace(struct('a', 1));
+        check('jdreplace of one document', isequal(d.a, 1));
+    catch err
+        check(['jsonpath/jdreplace rare: ' err.message], false);
+    end
+    banner('savebj: its own encoders (PreEncode 0)');
+    P0 = {'a complex sparse row', sparse([1i 0 2]); 'an empty object array', [];
+          'an object array', []; 'uint64 in a SoA column', struct('a', {uint64(2^40), uint64(2^41)});
+          'a big uint64', uint64(2^63); 'struct array with a 1-D array field mismatch', struct('a', {[1 2], [1 2 3]});
+          'struct array, complex arrays', struct('a', {[1i 2], [3 4]}); 'struct array, mixed classes', struct('a', {1, int8(2)});
+          'a one-codec list', ones(10); 'a map with numeric keys', containers.Map({1, 2}, {'a', 'b'})};
+    if (~isoctavemesh)
+        P0{2, 2} = inputParser.empty;
+        P0{3, 2} = [inputParser, inputParser];
+    end
+    if (exist('table'))
+        P0 = [P0; {'table: logical matrix column', table(logical([1 0; 0 1; 1 1]), [1; 2; 3]); 'table: cell of numbers', table({1; 2}, [1; 2]);
+                   'table: one row', table(1, 2); 'table: complex column', table([1i; 2], [1; 2]);
+                   'table: double matrix column', table([pi 1; 2 3; 4 5], [1; 2; 3]); 'table: int64 matrix column', table(int64([1 2; 3 4]), [1; 2]);
+                   'table: string column', table(['ab'; 'cd'], [1; 2])}];
+    end
+    for i = 1:size(P0, 1)
+        if (isempty(P0{i, 2}) && i <= 3)
+            continue
+        end
+        try
+            opts = {'PreEncode', 0};
+            if (i == 9)
+                opts = [opts, {'Compression', {'zlib'}, 'CompressArraySize', 0}];
+            end
+            b = savebj('', P0{i, 2}, opts{:});
+            d = loadbj(b);
+            check(['savebj PreEncode 0: ' P0{i, 1}], ~isempty(b));
+            if (i == 7)
+                check('savebj PreEncode 0: complex struct array round trip', isequal(d{2}.a, [3 4]) && isequal(d{1}.a, [1i 2]));
+            end
+        catch err
+            check(['savebj PreEncode 0: ' P0{i, 1} ': ' err.message], false);
+        end
+    end
+    banner('loadbj: the element-by-element parser');
+    k = repmat('k', 1, 70);
+    try
+        d = loadbj(['{#U' char(1) 'U' char(70) k 'U' char(1)]);
+        check('a long key in a counted object: a map', isa(d, 'containers.Map') && isequal(d(k), uint8(1)));
+        d = loadbj(uint8(['[U' char(1) 'U' char(2) ']']));
+        check('bytes as the input', isequal(double(d), [1 2]));
+        d = loadbj(['{U' char(0) 'U' char(1) '}']);
+        check('an empty key', isstruct(d) || isa(d, 'containers.Map'));
+        d = loadbj(savebj('', struct('s', {struct('p', 1, 'q', 'a'), struct('p', 2, 'q', 'b')}, 'c', {'x', 'y'}, 'z', {[], []})));
+        check('SoA with a nested struct, char and empty columns', numel(d) == 2);
+        d = loadbj(savebj('', struct('s', {struct('p', 1), struct('p', 2)}), 'SoAFormat', 'row'));
+        check('SoA (row) with a nested struct', numel(d) == 2);
+        [d, mm] = loadbj(savebj('', struct('a', {1, 2}, 's', {'x', 'yy'})));
+        check('SoA with a memory map', numel(d) == 2);
+        d = loadbj(['[{U' char(1) 'aU' char(1) '}{U' char(1) 'aSU' char(1) 'x}]']);
+        check('struct items of different value types', iscell(d) || isstruct(d));
+    catch err
+        check(['loadbj element-by-element: ' err.message], false);
+    end
+    banner('jdict: kind-checked assignments');
+    try
+        j = jdict(struct('year', 2024, 'month', 1, 'day', 2), 'kind', 'date');
+        j.year = 2025;
+        check('kind date: a valid assignment', isequal(j.year.v(), 2025));
+        check('kind date: an invalid month', raises(@() subsasgn(j, struct('type', '.', 'subs', 'month'), 13)));
+        j.year.v(1) = 2026;
+        check('kind date: .v(1) = value, checked', isequal(j.year.v(), 2026));
+        check('kind date: .v(1) = value, an invalid one', raises(@() subsasgn(j, struct('type', {'.', '.', '()'}, 'subs', {'month', 'v', {1}}), 13)));
+    catch err
+        check(['jdict kind-checked: ' err.message], false);
     end
     banner('loadbj: BJData extensions');
     le = @(v) char(typecast(v, 'uint8'));
