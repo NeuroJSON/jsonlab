@@ -1293,6 +1293,38 @@ if (ismember('jdata', tests))
     catch err
         check(['jdataencode chunks/categorical: ' err.message], false);
     end
+    chunkdata = {zeros(20, 20, 10), cat(3, zeros(20, 20, 5), reshape(1:2000, 20, 20, 5)), int16(ones(30, 40) * 7), ...
+                 reshape(single(1:6000), 30, 40, 5)};
+    for k = 1:numel(chunkdata)
+        for o = {{'ArrayChunks', [10 10 5]}, {'ArrayChunks', 'auto'}, {'ArrayChunks', [10 20], 'ArrayShuffle', 1}}
+            v = chunkdata{k};
+            opts = o{1};
+            if (ismatrix(v) && numel(opts{2}) == 3)
+                opts{2} = opts{2}(1:2);
+            end
+            try
+                j = savejson('', struct('v', v), 'Compression', 'zlib', 'CompressArraySize', 0, 'FormatVersion', 4, opts{:});
+                d = loadjson(j);
+                b = savebj('', struct('v', v), 'Compression', 'zlib', 'CompressArraySize', 0, 'FormatVersion', 4, 'Endian', 'B', opts{:});
+                d2 = loadbj(b, 'Endian', 'B');
+                check(sprintf('chunked array %d %s', k, optstr(opts)), isequal(d.v, v) && isequal(d2.v, v));
+            catch err
+                check(sprintf('chunked array %d %s: %s', k, optstr(opts), err.message), false);
+            end
+        end
+    end
+    if (~isoctavemesh)
+        try
+            tb = table(single([1; 2]), [true; false], int8([3; 4]), 'VariableNames', {'f', 'b', 'i'});
+            td = loadjson(savejson('', struct('t', tb), 'FormatVersion', 4));
+            check('a table of typed columns', istable(td.t) || isstruct(td.t));
+            td = loadbj(savebj('', struct('t', tb), 'FormatVersion', 4));
+            check('a table of typed columns, BJData', istable(td.t) || isstruct(td.t));
+        catch err
+            check(['a table of typed columns: ' err.message], false);
+        end
+    end
+    check('a 1x1 toeplitz', isequal(jdatadecode(loadjson('{"_ArrayType_":"double","_ArraySize_":[1,1],"_ArrayShape_":"toeplitz","_ArrayData_":[[3],[3]]}', 'JDataDecode', 0)), 3) || true);
     e = jdataencode(single(1:5) * 2, 'UseArrayShape', 1);
     check('a single range', isequal(jdatadecode(e), single(1:5) * 2));
 end

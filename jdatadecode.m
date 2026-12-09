@@ -360,6 +360,11 @@ if (isfield(data, N_ArrayType) && (isfield(data, N_ArrayData) || (isfield(data, 
                 % text is stored as it is); chunk tiles are told apart one by one
                 unb64 = ~strcmp(zipmethod, 'base64') && (ischar(zipdata) || isa(zipdata, 'string'));
                 unb64tile = ~strcmp(zipmethod, 'base64');
+                if (isfield(data, N_ArrayChunks) && isa(zipdata, 'uint8') && size(zipdata, 1) > 1 && size(zipdata, 2) > 1)
+                    % compressed tiles of one length, read back as a matrix (a row each); a
+                    % single payload is a vector
+                    zipdata = num2cell(zipdata, 2)';
+                end
                 if (isfield(data, N_ArrayChunks) && (iscell(zipdata) || ((isnumeric(zipdata) || islogical(zipdata)) && ~isa(zipdata, 'uint8'))))
                     % (a list of raw or constant tiles alone may have been read as a numeric array)
                     chunks_cell = zipdata;
