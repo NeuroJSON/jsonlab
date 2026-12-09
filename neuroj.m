@@ -373,7 +373,7 @@ elseif (strcmp(cmd, 'find'))
         error('find requires at least a search regular expression pattern');
     end
     if (~isempty(dbname))
-        if (ischar(dsname) && dbname(1) == '/' && dbname(end) == '/')
+        if (ischar(dsname) && ischar(dbname) && dbname(1) == '/' && dbname(end) == '/')  % (a struct: a search)
             % the same server and options (the default server was queried)
             [dblist, restapi, jsonstring] = neuroj('list', '', '', '', 'server', serverurl, 'weboptions', options);
             dbs = dblist.database;
@@ -387,8 +387,10 @@ elseif (strcmp(cmd, 'find'))
                 end
             end
         elseif (isstruct(dbname))
-            param = join(cellfun(@(x) [x '=' dbname.(x)], fieldnames(dbname), 'UniformOutput', false));
-            restapi = ['https://neurojson.org/io/search.cgi?' param{:}];
+            % key=value pairs joined by "&" (join, not in Octave, joined them by blanks)
+            fields = fieldnames(dbname);
+            pairs = cellfun(@(x) [x '=' num2str(dbname.(x))], fields, 'UniformOutput', false);
+            restapi = ['https://neurojson.org/io/search.cgi?' strjoin(pairs(:)', '&')];
             jsonstring = loadjson(restapi, opt, 'raw', 1);
             res = loadjson(jsonstring, opt);
         elseif (~isempty(dsname) && ischar(dsname) && dsname(1) == '/' && dsname(end) == '/')

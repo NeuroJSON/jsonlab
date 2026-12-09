@@ -42,7 +42,7 @@ function response = json2couch(jsonfile, couchdburl, dbname, docname, options)
 %
 
 if (nargin < 5)
-    options = weboptions('');
+    options = weboptions();  % (weboptions('') is an error)
 end
 
 if (~ischar(options) && ~isa(options, 'string'))

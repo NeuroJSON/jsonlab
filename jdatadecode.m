@@ -638,6 +638,15 @@ if (isfield(data, N_ArrayType) && (isfield(data, N_ArrayData) || (isfield(data, 
                 shapeid = {shapeid};
             end
             arraydata = double(arraydata).';
+            if (iscpx && isreal(arraydata))  % [real; imag] rows (or row-major, flattened): complex values
+                cols = arraydata;
+                if (isvector(cols) && mod(numel(cols), 2) == 0)
+                    cols = reshape(cols(:), [], 2);
+                end
+                if (size(cols, 2) == 2)
+                    arraydata = complex(cols(:, 1), cols(:, 2));
+                end
+            end
             arraytypestr = char(data(j).(N_ArrayType));
             switch arraytypestr  % normalize float16/32/64 aliases (JData spec)
                 case 'float16'
@@ -649,7 +658,7 @@ if (isfield(data, N_ArrayType) && (isfield(data, N_ArrayData) || (isfield(data, 
             end
             if (strcmpi(shapeid{1}, 'diag'))
                 ndata = spdiags(arraydata(:), 0, arraysize(1), arraysize(2));
-            elseif (strcmpi(shapeid{1}, 'upper') || strcmpi(shapeid{1}, 'uppersymm'))
+            elseif (any(strcmpi(shapeid{1}, {'upper', 'uppersymm', 'upperherm'})))
                 % (the row-major upper triangle of an m x n matrix: the column-major lower
                 % triangle of its n x m transpose; also for a non-square matrix)
                 ndata = zeros(fliplr(double(arraysize(:)')));
@@ -657,15 +666,19 @@ if (isfield(data, N_ArrayType) && (isfield(data, N_ArrayData) || (isfield(data, 
                 ndata = ndata.';
                 if (strcmpi(shapeid{1}, 'uppersymm'))
                     ndata = ndata + triu(ndata, 1).';   % (the lower triangle mirrors the upper)
+                elseif (strcmpi(shapeid{1}, 'upperherm'))
+                    ndata = ndata + triu(ndata, 1)';    % (conjugated: Hermitian)
                 end
-            elseif (strcmpi(shapeid{1}, 'lower') || strcmpi(shapeid{1}, 'lowersymm'))
+            elseif (any(strcmpi(shapeid{1}, {'lower', 'lowersymm', 'lowerherm'})))
                 ndata = zeros(fliplr(double(arraysize(:)')));
                 ndata(triu(true(size(ndata)))) = arraydata(:);
                 ndata = ndata.';
                 if (strcmpi(shapeid{1}, 'lowersymm'))
                     ndata = ndata + tril(ndata, -1).';  % (the upper triangle mirrors the lower)
+                elseif (strcmpi(shapeid{1}, 'lowerherm'))
+                    ndata = ndata + tril(ndata, -1)';   % (conjugated: Hermitian)
                 end
-            elseif (strcmpi(shapeid{1}, 'upperband') || strcmpi(shapeid{1}, 'uppersymmband'))
+            elseif (any(strcmpi(shapeid{1}, {'upperband', 'uppersymmband', 'upperhermband'})))
                 if (length(shapeid) > 1 && isvector(arraydata))
                     datasize = double([shapeid{2} + 1, prod(datasize) / (shapeid{2} + 1)]);
                 end
@@ -674,8 +687,12 @@ if (isfield(data, N_ArrayType) && (isfield(data, N_ArrayData) || (isfield(data, 
                     diagonal = diag(ndata);
                     ndata = ndata + ndata.';
                     ndata(1:arraysize(1) + 1:end) = diagonal;
+                elseif (strcmpi(shapeid{1}, 'upperhermband'))  % (conjugated: Hermitian)
+                    diagonal = diag(ndata);
+                    ndata = ndata + ndata';
+                    ndata(1:arraysize(1) + 1:end) = diagonal;
                 end
-            elseif (strcmpi(shapeid{1}, 'lowerband') || strcmpi(shapeid{1}, 'lowersymmband'))
+            elseif (any(strcmpi(shapeid{1}, {'lowerband', 'lowersymmband', 'lowerhermband'})))
                 if (length(shapeid) > 1 && isvector(arraydata))
                     datasize = double([shapeid{2} + 1, prod(datasize) / (shapeid{2} + 1)]);
                 end
@@ -683,6 +700,10 @@ if (isfield(data, N_ArrayType) && (isfield(data, N_ArrayData) || (isfield(data, 
                 if (strcmpi(shapeid{1}, 'lowersymmband'))
                     diagonal = diag(ndata);
                     ndata = ndata + ndata.';
+                    ndata(1:arraysize(1) + 1:end) = diagonal;
+                elseif (strcmpi(shapeid{1}, 'lowerhermband'))  % (conjugated: Hermitian)
+                    diagonal = diag(ndata);
+                    ndata = ndata + ndata';
                     ndata(1:arraysize(1) + 1:end) = diagonal;
                 end
             elseif (strcmpi(shapeid{1}, 'band'))

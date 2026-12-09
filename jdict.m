@@ -338,6 +338,7 @@ classdef jdict < handle
                         end
                         if (~isempty(idxkey(i + 1).subs))
                             tempobj = jdict(val);
+                            tempobj.flags__ = obj.flags__;  % (the flags were lost: builtinjson, ...)
                             tempobj.attr = obj.attr;
                             tempobj.setschema(obj.schema);
                             tempobj.currentpath__ = trackpath;
@@ -347,6 +348,7 @@ classdef jdict < handle
                         end
                     else
                         tempobj = jdict(val);
+                        tempobj.flags__ = obj.flags__;
                         tempobj.attr = obj.attr;
                         tempobj.setschema(obj.schema);
                         tempobj.currentpath__ = trackpath;
@@ -368,6 +370,7 @@ classdef jdict < handle
                     i = i + 1;
                     if (i < oplen)
                         tempobj = jdict(val);
+                        tempobj.flags__ = obj.flags__;
                         tempobj.attr = obj.attr;
                         tempobj.setschema(obj.schema);
                         tempobj.currentpath__ = trackpath;
@@ -1097,10 +1100,22 @@ classdef jdict < handle
                     error('jsonencode/jsondecode are not available, please install jsonlab (https://github.com/NeuroJSON/jsonlab) and set "BuiltinJSON" flag to 0');
                 end
                 switch func
-                    case 'loadjson'
-                        [varargout{1:nargout}] = jsondecode(webread(varargin{:}));
-                    case 'savejson'
-                        [varargout{1:nargout}] = jsonencode(varargin{:});
+                    case 'loadjson'  % JSON text, a file or a URL (webread took only a URL)
+                        src = varargin{1};
+                        if (~isempty(regexp(src, '^\s*[\[\{"]', 'once')))
+                            txt = src;
+                        elseif (exist(src, 'file'))
+                            txt = fileread(src);
+                        else
+                            txt = webread(src);
+                        end
+                        [varargout{1:nargout}] = jsondecode(txt);
+                    case 'savejson'  % ('', data, options...): jsonencode takes the data alone
+                        data = varargin{2};
+                        if (isa(data, 'jdict'))
+                            data = data.data;
+                        end
+                        [varargout{1:nargout}] = jsonencode(data);
                     case {'jsonpath', 'jsonschema'}
                         error('please install jsonlab (https://github.com/NeuroJSON/jsonlab)');
                 end

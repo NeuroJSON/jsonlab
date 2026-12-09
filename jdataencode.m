@@ -109,6 +109,12 @@ else
     opt.prefix = jsonopt('Prefix', sprintf('x0x%X', '_' + 0), opt);
 end
 opt.compression = jsonopt('Compression', '', opt);
+if (isa(opt.compression, 'string'))  % a string object: its text (it was taken as no codec)
+    opt.compression = cellstr(opt.compression);
+    if (numel(opt.compression) == 1)
+        opt.compression = opt.compression{1};
+    end
+end
 opt.nestarray = jsonopt('NestArray', 0, opt);
 opt.formatversion = jsonopt('FormatVersion', 2, opt);
 opt.compressarraysize = jsonopt('CompressArraySize', 300, opt);
