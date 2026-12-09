@@ -42,6 +42,7 @@ if (~iscell(data) || numel(data) < 2)
     return
 end
 
+data = cellfun(@kwstruct, data, 'UniformOutput', false);  % (records and stubs read with UseMap)
 isrec = cellfun(@isrecord, data);
 
 if (~any(isrec))
@@ -72,6 +73,7 @@ end
 %% -------------------------------------------------------------------------
 
 function v = walk(v, path, roots, doc, simp)
+v = kwstruct(v);
 % the stubs inside v (whose path is path) replaced
 if (isstruct(v))
     if (numel(v) == 1 && isstub(v))
@@ -184,6 +186,22 @@ if (~isempty(key) && isempty(regexp(key, '[.\[\]''\\]', 'once')))
 else
     s = [base '[''' regexprep(key, '([''\\])', '\\$1') ''']'];
 end
+
+function v = kwstruct(v)
+% a containers.Map holding only the replacement keywords (as UseMap reads a stub or a record)
+% as the struct the rest of this file looks for
+if (~isa(v, 'containers.Map') || v.Count == 0)
+    return
+end
+ks = keys(v);
+if (~all(cellfun(@(k) ischar(k) && ~isempty(regexp(k, '^_Data(Replace|Replaces|Info|Record)_$', 'once')), ks)))
+    return
+end
+s = struct();
+for k = 1:numel(ks)
+    s.(encodevarname(ks{k})) = kwstruct(v(ks{k}));
+end
+v = s;
 
 function tf = isstub(v)
 names = fieldnames(v);

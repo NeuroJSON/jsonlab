@@ -157,6 +157,8 @@ elseif (isa(item, 'containers.Map') || isa(item, 'dictionary'))
     txt = map2yaml(name, item, level, opt);
 elseif (isa(item, 'categorical'))
     txt = cell2yaml(name, cellstr(item), level, opt);
+elseif (isa(item, 'jdict'))  % its data (as savejson writes it), not the object's properties
+    txt = obj2yaml(name, item.v(), level, opt);
 elseif (isobject(item))
     txt = matlabobject2yaml(name, item, level, opt);
 else
@@ -282,6 +284,10 @@ if (len > 1)
     end
 
     for i = 1:len
+        if (numfields == 0)  % structs without fields: empty mappings
+            lines{end + 1} = [listpad, '- {}'];
+            continue
+        end
         % First field with list marker
         firstfieldname = names{1};
         firstval = item(i).(firstfieldname);

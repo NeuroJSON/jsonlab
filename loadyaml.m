@@ -30,6 +30,12 @@ function [data, mmap] = loadyaml(fname, varargin)
 
 opt = varargin2struct(varargin{:});
 webopt = jsonopt('WebOptions', {}, opt);
+% a byte-order mark is not content (the MEX backend does not drop it)
+if (ischar(fname) && ~isempty(fname) && double(fname(1)) == 65279)
+    fname = fname(2:end);
+elseif (ischar(fname) && numel(fname) >= 3 && all(double(fname(1:3)) == [239 187 191]))
+    fname = fname(4:end);
+end
 
 % the compiled backend (the jdai MEX file, from the jdai library) when it is on the path: the same result,
 % much faster; options it does not handle, and any error, fall back to the code below
@@ -1504,7 +1510,9 @@ if (count == 0)
     return
 end
 
-[dims, isvalid] = yaml_detect_array_dims(str);
+% str is the list's content, "[1, 2], [3, 4]": its own brackets make the outer dimension
+% (without them, 3-D lists failed and [[[1,2]],[[3,4]]] read as 2x2)
+[dims, isvalid] = yaml_detect_array_dims(['[' str ']']);
 if (~isvalid || isempty(dims) || prod(dims) ~= count)
     return
 end

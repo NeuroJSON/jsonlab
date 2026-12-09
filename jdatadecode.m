@@ -976,7 +976,15 @@ if (isfield(data, N_GraphNodes) && exist('graph', 'file') && exist('digraph', 'f
     N_GraphMatrix = opt.N_GraphMatrix_;
     for j = 1:len
         nodedata = data(j).(N_GraphNodes);
-        if (isstruct(nodedata))
+        if (isstruct(nodedata))  % still annotated (a _MapData_ of named nodes, for one)
+            nodedata = jdatadecode(nodedata, opt);
+        end
+        nodenames = {};
+        if (isstruct(nodedata) && isscalar(nodedata) && all(structfun(@isstruct, nodedata)))
+            % {"n1":{...},"n2":{...}}: a node per member, named by it
+            nodenames = cellfun(@decodevarname, fieldnames(nodedata), 'UniformOutput', false);
+            nodetable = table(nodenames(:), 'VariableNames', {'Name'});
+        elseif (isstruct(nodedata))
             nodetable = struct2table(nodedata);
         elseif (isa(nodedata, 'containers.Map'))
             nodetable = [keys(nodedata); values(nodedata)];
@@ -999,19 +1007,36 @@ if (isfield(data, N_GraphNodes) && exist('graph', 'file') && exist('digraph', 'f
         end
 
         if (exist('edgedata', 'var'))
+            if (iscell(edgedata) && all(cellfun(@iscell, edgedata(:))))
+                % [[1,2,{...}],...] as loadjson reads it: a cell per edge, made one row each
+                edgedata = cellfun(@(e) reshape(e, 1, []), edgedata(:), 'UniformOutput', false);
+                edgedata = vertcat(edgedata{:});
+            end
             if (iscell(edgedata))
                 endnodes = edgedata(:, 1:2);
-                endnodes = reshape([endnodes{:}], size(edgedata, 1), 2);
+                if (all(cellfun(@isnumeric, endnodes(:))))
+                    endnodes = reshape([endnodes{:}], size(edgedata, 1), 2);
+                else  % nodes named by text: concatenating them ran them together
+                    endnodes = cellfun(@char, endnodes, 'UniformOutput', false);
+                end
                 weight = cell2mat(edgedata(:, 3:end));
-                edgetable = table(endnodes, [weight.Weight]', 'VariableNames', {'EndNodes', 'Weight'});
+                if (isstruct(weight) && isfield(weight, 'Weight'))
+                    edgetable = table(endnodes, [weight.Weight]', 'VariableNames', {'EndNodes', 'Weight'});
+                else  % an unweighted graph: its edges have no Weight
+                    edgetable = table(endnodes, 'VariableNames', {'EndNodes'});
+                end
 
                 if (isdirected)
                     newdata{j} = digraph(edgetable, nodetable);
                 else
                     newdata{j} = graph(edgetable, nodetable);
                 end
-            elseif (ndims(edgedata) == 2 && isstruct(nodetable))
-                newdata{j} = digraph(edgedata, fieldnames(nodetable));
+            elseif (isnumeric(edgedata) && ndims(edgedata) == 2)  % an adjacency matrix
+                if (~isempty(nodenames))
+                    newdata{j} = digraph(edgedata, nodenames);
+                else
+                    newdata{j} = digraph(edgedata);  % (nodetable was a table: this test never held)
+                end
             end
         end
     end
@@ -1029,6 +1054,9 @@ if (isfield(data, N_ByteStream))
     newdata = cell(len, 1);
     for j = 1:len
         bytes = data(j).(N_ByteStream);
+        if (isstruct(bytes))  % an annotated byte array, as UBJSON (no typed N-D array) writes it
+            bytes = jdatadecode(bytes, opt);
+        end
         if (ischar(bytes) || isa(bytes, 'string'))
             bytes = base64decode(char(bytes));
         end
@@ -1048,8 +1076,8 @@ end
 %% handle data link
 N_DataLink = opt.N_DataLink_;
 if (opt.maxlinklevel_ > 0 && isfield(data, N_DataLink))
-    if (ischar(data.(N_DataLink)))
-        datalink = data.(N_DataLink);
+    if (ischar(data.(N_DataLink)) && ~strncmp(data.(N_DataLink), '$', 1))  % (a "$..." link is within
+        datalink = data.(N_DataLink);                                       % the document: kept, not fetched)
         if (regexp(datalink, '\:\$'))
             ref = regexp(datalink, '^(?<proto>[a-zA-Z]+://)*(?<path>.+)(?<delim>\:)()*(?<jsonpath>(?<=:)\$\d*\.*.*)*', 'names');
         else

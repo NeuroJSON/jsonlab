@@ -231,7 +231,7 @@ opt.type2byte_ = struct('uint8', 1, 'int8', 1, 'int16', 2, 'uint16', 2, ...
                         'int32', 4, 'uint32', 4, 'int64', 8, 'uint64', 8, 'single', 4, 'double', 8, 'logical', 1);
 
 [~, ~, systemendian] = computer;
-if (opt.messagepack)  % MessagePack is big-endian, whatever the Endian option says
+if (opt.messagepack || opt.ubjson)  % MessagePack and UBJSON are big-endian, whatever Endian says
     opt.flipendian_ = (systemendian ~= 'B');
 else
     opt.flipendian_ = (systemendian ~= upper(jsonopt('Endian', 'L', opt)));
@@ -287,10 +287,7 @@ if (opt.formatversion >= 4 && ~opt.messagepack && ~opt.ubjson)
     end
 end
 
-if (~skippreencode && jsonopt('PreEncode', 1, opt) && needsjd_(obj, opt))
-    obj = jdataencode(obj, 'Base64', 0, 'UseArrayZipSize', opt.messagepack, 'DateTime', (opt.formatversion < 4), opt);
-end
-
+% the codecs checked first (PreEncode passes them on to jdataencode)
 dozip = opt.compression;
 if (~isempty(dozip))
     % (a name, or a list of them: several codecs, the last in the list applied first)
@@ -311,6 +308,10 @@ if (~isempty(dozip))
     end
     opt.compression = names;
     dozip = names;
+end
+
+if (~skippreencode && jsonopt('PreEncode', 1, opt) && needsjd_(obj, opt))
+    obj = jdataencode(obj, 'Base64', 0, 'UseArrayZipSize', opt.messagepack, 'DateTime', (opt.formatversion < 4), opt);
 end
 
 rootisarray = 0;
@@ -1303,8 +1304,12 @@ else
 end
 for i = 1:dim(1)
     if (~isempty(names{i}))
+        key = names{i};
+        if (~ischar(key))  % a numeric key: its text, as savejson writes it
+            key = sprintf('%.17g', key);
+        end
         partIdx = partIdx + 1;
-        parts{partIdx} = obj2ubjson(names{i}, val{i}, level + (dim(1) > 1), opt);
+        parts{partIdx} = obj2ubjson(key, val{i}, level + (dim(1) > 1), opt);
     end
 end
 partIdx = partIdx + 1;
@@ -2067,8 +2072,10 @@ end
 datakind = item{'kind'};
 if ~isempty(datakind) && strcmp(datakind, 'uuid')
     % UUID string
-    if opt.messagepack || opt.ubjson
-        txt = str2ubjson(name, char(item), level, opt);
+    if opt.messagepack || opt.ubjson  % no uuid type: its text (char() of a jdict is no conversion)
+        d = item.v();
+        txt = str2ubjson(name, sprintf('%08x-%04x-%04x-%04x-%012x', d.time_low, d.time_mid, d.time_high, ...
+                                       d.clock_seq, d.node), level, opt);
         return
     end
     d = item.v();

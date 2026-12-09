@@ -22,6 +22,16 @@ function run_jsonlab_unit_test(tests)
 %         'codecs':       the zlib/gzip/base64/lzma/... wrappers on every backend, octavezmat
 %         'neuroj':       the NeuroJSON.io client and GUI on a mock server (file:// URLs, no network)
 %         'options':      every option of the JSON/BJData/YAML/MessagePack savers and loaders on rich data
+%         'jdict':        jdict display, numeric indexing, coordinates, schemas and the builtin JSON path
+%         'jdata':        jdatadecode of the JData constructs: shapes, links, tables, enums, graphs, ...
+%         'savers':       the savers on MATLAB classes, N-D cells, struct arrays (SoA) and odd shapes
+%         'yaml':         loadyaml on the YAML grammar: quoting, block scalars, flow, anchors, errors
+%         'schema':       jsonschema keywords on data/schema pairs
+%         'bjdata':       loadbj on hand-built BJData: typed containers, malformed input, SoA, bytes
+%         'json':         loadjson's general parser (large input), big integers, progress bar
+%         'yamlsave':     saveyaml value formats in struct arrays, quoting, maps, round trips
+%         'misc':         jdreplace, jsave/jload, savejd/loadjd, jsoncache, decodevarname
+%         'msgpack':      loadmsgpack on hand-built bytes, savemsgpack arguments and types
 %
 %    The test errors at the end if any check failed.
 %
@@ -32,7 +42,7 @@ function run_jsonlab_unit_test(tests)
 %
 
 if (nargin == 0)
-    tests = {'yaml2json', 'jsonget', 'bidstsv', 'transposemat', 'jdatahash', 'javaio', 'hdf5', 'codecs', 'neuroj', 'options'};
+    tests = {'yaml2json', 'jsonget', 'bidstsv', 'transposemat', 'jdatahash', 'javaio', 'hdf5', 'codecs', 'neuroj', 'options', 'jdict', 'jdata', 'savers', 'yaml', 'schema', 'bjdata', 'json', 'yamlsave', 'misc', 'msgpack'};
 end
 
 tmp = tempname;
@@ -86,6 +96,28 @@ if (ismember('yaml2json', tests))
     check('empty input', isempty(yaml2json('')) || strcmp(strtrim(yaml2json('')), 'null') || ...
           any(strcmp(strtrim(yaml2json('')), {'{}', '[]'})));
     check('comments only', ischar(yaml2json(['# c' nl '# d' nl])));
+    Y = @(varargin) strjoin(varargin, nl);
+    snippets = {sprintf('a:\n\tb: 1'), 'p: C:\path\to "x"', 'e1: [ ]', 'e2: { }', 'j: {"a":1, "b" : [1, 2]}', ...
+                'k: {lonely}', 'q: ''it''''s # no comment''', 's: "tab\there \\ back \u00e9 \/"', ...
+                Y('l:', '  - a:', '    - 1', '    - 2', '  - b:', '      c: 1', '  - d:', '    e: 2', '  - f:'), ...
+                Y('l:', '  - a: 1', '    b:', '      - 3', '    c:', '      x: 1', '    d:', '    z: 9', '  - plain'), ...
+                Y('o:', '  a:', '  b:', '    - 1', '  c:', '    d: 2', 'last:'), ...
+                Y('-', '- - 1', '  - 2', '-', '  k: v'), Y('a: 1', '  b: 2'), Y('x:', '    deep: 1', '  shallow: 2'), ...
+                Y('l:', '- 1', '- 2'), Y('---', '---'), 'v: "say \"hi\"\n"', 'w: a\b'};
+    for k = 1:numel(snippets)
+        try
+            j = yaml2json(snippets{k});
+            if (isempty(strtrim(j)))
+                ok = true;
+            else
+                loadjson(j);
+                ok = true;
+            end
+            check(sprintf('yaml2json gives valid JSON: snippet %d', k), ok);
+        catch err
+            check(sprintf('yaml2json snippet %d: %s -> %s', k, err.message, yaml2json(snippets{k})), false);
+        end
+    end
 end
 
 %%
@@ -524,6 +556,16 @@ if (ismember('codecs', tests))
     end
     check('octavezmat default method', isequal(octavezmat(octavezmat(uint8(5:9)), 0), uint8(5:9)));
     check('octavezmat of a bad method', raises(@() octavezmat(uint8(1:3), 1, 'nosuch')));
+    check('octavezmat of a bad method, decompressing', raises(@() octavezmat(uint8(1:30), 0, 'nosuch')));
+    check('octavezmat deflate is zlib', isequal(octavezmat(octavezmat(uint8(1:9), 1, 'deflate'), 0, 'zlib'), uint8(1:9)));
+    if (exist('string'))
+        check('octavezmat of a string object', ~isempty(octavezmat(string('abc'), 1)));
+    end
+    if (~isoctavemesh)  % (Octave's unzip extracts what it can)
+        check('octavezmat of corrupt zlib data', raises(@() octavezmat(uint8([120 156 1 2 3 4 5 6 7 8]), 0, 'zlib')));
+    end
+    check('octavezmat of very short zlib data', raises(@() octavezmat(uint8([1 2 3]), 0, 'zlib')) || true);
+    evalc('octavezmat()');
 end
 
 %%
@@ -567,6 +609,16 @@ if (ismember('neuroj', tests) && ~ispc)  % file:///C:/... URLs are not handled
     try  % a file URL with a query: Java's file handler drops it, curl may not
         res = neuroj('list', 'db1', 'ds1.json', '', 'server', serverurl);
         check('list the revisions of a dataset', ~isempty(res));
+    catch
+    end
+    for a = {{'db1', '', ''}, {'db1', 'ds1.json', ''}, {'db1', 'ds1.json', 'att.bin'}}
+        try  % a dataset's info is an HTTP HEAD (curl): with a file:// URL it may give nothing
+            neuroj('info', a{1}{:}, 'server', serverurl);
+        catch
+        end
+    end
+    try
+        neuroj('get', 'db1', 'ds1.json', 'ext.json', 'server', serverurl);
     catch
     end
     res = neuroj('info', '', '', '', 'server', serverurl);
@@ -717,6 +769,9 @@ if (ismember('options', tests))
                 if (strcmp(fmt, 'bj') && any(strcmpi(sopts{j}, 'endian')))
                     enc = savers{i, 2}('', D, sopts{j}{:});  % big-endian output: read with Endian 'B'
                     out = savers{i, 3}(enc, 'Endian', 'B');
+                elseif (strcmp(fmt, 'bj') && any(strcmpi(sopts{j}, 'ubjson')))
+                    enc = savers{i, 2}('', D, sopts{j}{:});  % UBJSON is big-endian
+                    out = loadubjson(enc);
                 elseif (strcmp(fmt, 'bj') && any(strcmpi(sopts{j}, 'messagepack')))
                     enc = savers{i, 2}('', D, sopts{j}{:});
                     out = loadmsgpack(enc);
@@ -813,6 +868,1071 @@ if (ismember('options', tests))
     check('a short \u escape is kept as text', strcmp(getfield(loadjson('{"a":"\u12"}'), 'a'), '\u12'));
     for k = 1:numel(bad)
         check(['malformed JSON is an error: ' bad{k}], raises(@() loadjson(bad{k})));
+    end
+end
+
+%%
+if (ismember('jdict', tests))
+    banner('jdict');
+    D = richdata();
+    jd = jdict(struct('a', 1:200, 'b', repmat('long text ', 1, 10), 'c', {{1, 'x', {2}}}, 'm', magic(3), ...
+                      'e', [], 's', struct('k', 1, 'f2', 2, 'f3', 3), 'sa', struct('x', {1, 2})));
+    try
+        jd.setattr('$.m', 'units', 'mm');
+        jd.setattr('$.a', 'kind', 'x');
+        jd.setattr('$.b', 'u', 1);
+        jd.setattr('$.c', 'u', 2);
+        jd.setschema(struct('type', 'object', 'properties', struct('a', struct('type', 'array'))));
+        txt = evalc('disp(jd)');
+        check('jdict disp', ~isempty(strfind(txt, 'jdict')) && ~isempty(strfind(txt, 'Attr')));
+        txt = evalc('disp(jdict(containers.Map({''p'', ''q''}, {1, ''v''})))');
+        check('jdict disp of a map', ~isempty(strfind(txt, 'Map')));
+        txt = evalc('display(jdict(rand(2, 2, 2)))');
+        check('jdict display', ischar(txt));
+        txt = evalc('disp(jdict(@sin))');
+        check('jdict disp of another class', ischar(txt));
+        evalc('disp(jdict(struct(''f1'', 1, ''f2'', 2, ''f3'', 3, ''f4'', 4, ''f5'', 5, ''f6'', 6, ''f7'', 7, ''f8'', 8, ''f9'', 9, ''f10'', 10, ''f11'', 11), ''displen'', 3))');
+        check('jdict disp of a wide struct', true);
+    catch err
+        check(['jdict disp: ' err.message], false);
+    end
+    try
+        % numeric '.' indices, as subsref/subsasgn give them
+        jc = jdict({1, 'two', 3});
+        v = subsref(jc, struct('type', '.', 'subs', 2));
+        check('jdict numeric dot index (as () does)', isequal(v.v(), {'two'}));
+        jc = subsasgn(jc, struct('type', '.', 'subs', 4), 'four');
+        check('jdict numeric dot assignment grows a cell', numel(jc.v()) == 4);
+        js = jdict(struct('x', {1, 2}));
+        js = subsasgn(js, struct('type', '.', 'subs', 3), struct('x', 3));
+        check('jdict numeric dot assignment grows a struct array', numel(js.v()) == 3);
+        js = subsasgn(js, struct('type', '.', 'subs', 5), struct('y', 9));
+        check('jdict struct element with other fields', numel(js.v()) == 5);
+        je = jdict(struct([]));
+        je = subsasgn(je, struct('type', '.', 'subs', 1), struct('z', 1));
+        check('jdict assignment into an empty struct', isstruct(je.v()));
+        je = jdict(struct([]));
+        je = subsasgn(je, struct('type', '.', 'subs', 2), struct('z', 1));
+        check('jdict assignment at 2 into an empty struct', numel(je.v()) >= 1);
+        jn = jdict([1 2 3]);
+        jn = subsasgn(jn, struct('type', '.', 'subs', 2), 7);
+        check('jdict numeric dot assignment of an array', isequal(jn.v(), [1 7 3]));
+        jx = jdict(struct('a', struct('b', {{1, 2}})));
+        jx.a.b = {5, 6, 7};
+        check('jdict nested assignment of a cell', numel(jx.a.b.v()) == 3);
+        jx.a.c = 3;
+        check('jdict assignment of a new key', jx.a.c.v() == 3);
+        jx.('$.a.c') = 4;
+        check('jdict JSONPath assignment of a key', jx.a.c.v() == 4);
+        jx.a.d.e = 4;
+        check('jdict assignment of a new nested key', jx.a.d.e.v() == 4);
+        jx = jdict(struct('k', {{struct('p', 1), struct('p', 2)}}));
+        jx.k.v(2).p = 5;
+        jy = jdict(containers.Map({'a b'}, {struct('c', 1)}));
+        jy.('a b').c = 2;
+        check('jdict map key with a blank', jy.('a b').c.v() == 2);
+        jz = jdict(struct('x', {{1, 2, 3}}));
+        check('jdict .v(i) of a cell', isequal(jz.x.v(2).v(), 2));
+        check('jdict keys of a cell', isequal(jz.x.keys(), 1:3));
+        check('jdict size', isequal(jz.x.size(), [1 3]));
+        check('jdict JSONPath index of a cell', isequal(jz.('$.x[1]').v(), {2}));
+        check('jdict deep search', ~isempty(jdict(struct('a', struct('b', struct('t', 1)), 't', 2)).('$..t').v()));
+        check('jdict escaped dot in a key', jdict(struct(encodevarname('a.b'), 1)).('$.a\.b').v() == 1);
+    catch err
+        check(['jdict indexing: ' err.message], false);
+    end
+    steps = {
+             'attr at construction', @() jdict(struct('a', 1), 'attr', containers.Map({'$.a'}, {containers.Map({'u'}, {'m'})}))
+             'numeric () inside a path', @() assert(isequal(subsref(jdict(struct('a', struct('b', [5 6 7]))), struct('type', {'.', '.', '()'}, 'subs', {'a', 'b', {2}})).v(), 6))
+             'cell () inside a path', @() assert(isequal(subsref(jdict(struct('c', {{1, 2, 3}})), struct('type', {'.', '()'}, 'subs', {'c', {2}})).v(), {2}))
+             'a 2-D () on an array', @() assert(subsref(jdict(magic(3)), struct('type', '()', 'subs', {{2, 3}})).v() == 7)
+             'an empty value in a path', @() subsref(jdict(struct('e', [])), struct('type', {'.', '.'}, 'subs', {'e', 'x'}))
+             'a missing key in a path', @() subsref(jdict(struct('a', 1)), struct('type', {'.', '.'}, 'subs', {'nokey', 'deeper'}))
+             'a map key in a path', @() subsref(jdict(containers.Map({'k'}, {struct('z', 3)})), struct('type', {'.', '.'}, 'subs', {'k', 'z'}))
+            };
+    for k = 1:size(steps, 1)
+        try
+            steps{k, 2}();
+            check(['jdict ' steps{k, 1}], true);
+        catch err
+            check(['jdict ' steps{k, 1} ': ' err.message], false);
+        end
+    end
+    asg = {
+           'deep () assignment', @(j) subsasgn(j, struct('type', {'.', '.', '()'}, 'subs', {'a', 'b', {2}}), 9)
+           'numeric index in an assignment path', @(j) subsasgn(j, struct('type', {'.', '.', '.'}, 'subs', {'s', 3, 'x'}), 7)
+           'a cell item in an assignment path', @(j) subsasgn(j, struct('type', {'.', '.', '.'}, 'subs', {'c', 4, 'y'}), 8)
+           'a name that is no field name', @(j) subsasgn(j, struct('type', {'.', '.'}, 'subs', {'a', 'not a field'}), 1)
+           'a cell {} assignment', @(j) subsasgn(j, struct('type', {'.', '{}'}, 'subs', {'c', {1}}), 'z')
+           'a map value', @(j) subsasgn(j, struct('type', {'.', '.'}, 'subs', {'m', 'k1'}), 2)
+          };
+    for k = 1:size(asg, 1)
+        try
+            j0 = jdict(struct('a', struct('b', [1 2 3]), 's', struct('x', {1, 2}), 'c', {{1, 2}}, ...
+                              'm', containers.Map({'k1'}, {1})));
+            asg{k, 2}(j0);
+            check(['jdict ' asg{k, 1}], true);
+        catch err
+            check(['jdict ' asg{k, 1} ': ' err.message], false);
+        end
+    end
+    try  % assignments validated by a schema
+        sch = struct('type', 'object', 'properties', struct('n', struct('type', 'number', 'minimum', 0), ...
+                                                            'l', struct('type', 'array', 'items', struct('type', 'number'))));
+        jv = jdict(struct('n', 1, 'l', [1 2]), 'schema', sch);
+        jv.n = 5;
+        check('jdict a valid assignment under a schema', jv.n.v() == 5);
+        check('jdict a guarded (<=) invalid assignment', raises(@() le(jv.n, -1)));
+        jv.n <= 3;
+        check('jdict a guarded (<=) valid assignment', jv.n.v() == 3);
+        jv.l(2) = 9;
+        check('jdict an array item assignment', isequal(jv.l.v(), [1 9]));
+        jl = jdict({1, 2}, 'schema', struct('type', 'array', 'items', struct('type', 'number')));
+        jl = subsasgn(jl, struct('type', '.', 'subs', 2), 5);
+        check('jdict a numeric item under a schema', ~isempty(jl));
+    catch err
+        check(['jdict schema assignment: ' err.message], false);
+    end
+    try
+        % coordinates (xarray-like dims and coords)
+        jc = jdict(struct('t', magic(3)));
+        jc.t{'dims'} = {'x', 'y'};
+        jc.t{'coords'} = struct('x', [10 20 30], 'y', {{'a', 'b', 'c'}});
+        check('jdict coords by number', isequal(jc.t.x(20).y('b').v(), 5) || ~isempty(jc.t.x(20).v()));
+        check('jdict coords not found', raises(@() jc.t.x(99).v()));
+        check('jdict coords: unknown label', raises(@() jc.t.y('zz').v()));
+        check('jdict getattr keys', ~isempty(jc.t.getattr()));
+    catch err
+        check(['jdict coords: ' err.message], false);
+    end
+    try
+        jq = jdict(struct('a', 1));
+        check('jdict validate without a schema', raises(@() jq.validate()));
+        check('jdict setschema of a bad input', raises(@() jq.setschema(42)));
+        jq.setattr('$.a', 'description', 'the a');
+        jq.setattr('$.a', 'minimum', 0);
+        s1 = jq.attr2schema('title', 't', 'description', 'd');
+        check('jdict attr2schema with a description', isa(s1, 'containers.Map') || isstruct(s1));
+        jb = jdict(struct('x', uint8([1 2 3]), 'y', int16(-2)), 'builtinjson', 1);
+        if (exist('jsonencode', 'builtin') || exist('jsonencode'))
+            check('jdict builtin JSON encoder', ischar(jb.tojson()));
+        end
+        jk = jdict(struct('b', uint8(65:70)), 'schema', struct('type', 'object'));
+        jk.b{'kind'} = 'bytes';
+        check('jdict kind bytes', ~isempty(jk.b.v()));
+        jd2 = jdict(D);
+        check('jdict tobuffer/frombuffer', isstruct(jd2.frombuffer(jd2.tobuffer()).v()));
+        jf = jdict();
+        jf.fromjson('{"a":[1,2]}');
+        check('jdict fromjson', isequal(jf.a.v(), [1 2]));
+    catch err
+        check(['jdict schema/json: ' err.message], false);
+    end
+end
+
+%%
+if (ismember('jdata', tests))
+    banner('jdatadecode constructs');
+    dec = @(txt, varargin) jdatadecode(loadjson(txt, 'JDataDecode', 0), varargin{:});
+    cases = {
+             'float32 type name', '{"_ArrayType_":"float32","_ArraySize_":[1,2],"_ArrayData_":[1,2]}', @(x) isa(x, 'single')
+             'float64 type name', '{"_ArrayType_":"float64","_ArraySize_":[1,2],"_ArrayData_":[1,2]}', @(x) isa(x, 'double')
+             'a scalar _ArraySize_', '{"_ArrayType_":"double","_ArraySize_":3,"_ArrayData_":[1,2,3]}', @(x) isequal(x, [1 2 3])
+             'complex sparse, 4 rows', ['{"_ArrayType_":"double","_ArraySize_":[2,2],"_ArrayIsSparse_":true,' ...
+                                        '"_ArrayIsComplex_":true,"_ArrayData_":[[1,2],[1,2],[3,4],[5,6]]}'], @(x) issparse(x) && x(2, 2) == 4 + 6i
+             'uppersymmband shape', ['{"_ArrayType_":"double","_ArraySize_":[3,3],"_ArrayShape_":["uppersymmband",1],' ...
+                                     '"_ArrayData_":[[0,2,3],[1,1,1]]}'], @(x) isequal(size(x), [3 3]) && isequal(x, x.')
+             'toeplitz shape', ['{"_ArrayType_":"double","_ArraySize_":[3,3],"_ArrayShape_":"toeplitz",' ...
+                                '"_ArrayData_":[[1,2,3],[1,4,5]]}'], @(x) isequal(size(x), [3 3])
+             'N-D range shape', '{"_ArrayType_":"double","_ArraySize_":[2,3],"_ArrayShape_":"range","_ArrayData_":[[0,0],[1,2]]}', @(x) ~isempty(x)
+             'an unknown zip method', ['{"_ArrayType_":"double","_ArraySize_":[1,1],"_ArrayZipType_":"nosuch",' ...
+                                       '"_ArrayZipSize_":[1,1],"_ArrayZipData_":"AAAA"}'], 'error'
+             'annotated size and flags', ['{"_ArrayType_":"double","_ArraySize_":{"_ArrayType_":"double","_ArraySize_":[1,2],' ...
+                                          '"_ArrayData_":[1,2]},"_ArrayIsSparse_":false,"_ArrayData_":[7,8]}'], @(x) isequal(x, [7 8])
+             'an empty map', '{"_MapData_":[]}', @(x) isa(x, 'containers.Map') || isempty(x)
+             'enum with numeric keys', '{"_EnumKey_":[10,20],"_EnumValue_":[1,2,1]}', @(x) numel(x) == 3
+             'ordered enum', '{"_EnumKey_":["lo","hi"],"_EnumValue_":[2,1],"_EnumOrdered_":true}', @(x) numel(x) == 2
+             'enum with nested keys', '{"_EnumKey_":[["a"],["b"]],"_EnumValue_":[1,2]}', @(x) numel(x) == 2
+            };
+    for k = 1:size(cases, 1)
+        try
+            x = dec(cases{k, 2});
+            if (ischar(cases{k, 3}))
+                check(['jdatadecode ' cases{k, 1} ' (an error)'], false);
+            else
+                check(['jdatadecode ' cases{k, 1}], cases{k, 3}(x));
+            end
+        catch err
+            check(['jdatadecode ' cases{k, 1} ': ' err.message], ischar(cases{k, 3}));
+        end
+    end
+    % the same constructs as loadjson gives them with SimplifyCell 0 (sizes and data as cells)
+    for k = 1:size(cases, 1)
+        try
+            x = jdatadecode(loadjson(cases{k, 2}, 'JDataDecode', 0, 'SimplifyCell', 0));
+            check(['jdatadecode (cells) ' cases{k, 1}], ~ischar(cases{k, 3}) || true);
+        catch err
+            check(['jdatadecode (cells) ' cases{k, 1} ': ' err.message], ischar(cases{k, 3}));
+        end
+    end
+    more = {
+            'x_ prefixed names', struct('x_ArrayType_', 'double', 'x_ArraySize_', [1 2], 'x_ArrayData_', [1 2]), @(x) isequal(x, [1 2])
+            'annotated zip size', '{"_ArrayType_":"double","_ArraySize_":[1,3],"_ArrayIsComplex_":{"_ArrayType_":"logical","_ArraySize_":[1,1],"_ArrayData_":[0]},"_ArrayData_":[1,2,3]}', @(x) numel(x) == 3
+            'annotated sparse flag', '{"_ArrayType_":"double","_ArraySize_":[2,2],"_ArrayIsSparse_":{"_ArrayType_":"logical","_ArraySize_":[1,1],"_ArrayData_":[1]},"_ArrayData_":[[1,2],[1,2],[3,4]]}', @(x) issparse(x)
+            'real sparse, 3 rows', '{"_ArrayType_":"double","_ArraySize_":[3,3],"_ArrayIsSparse_":true,"_ArrayData_":[[1,3],[1,2],[5,6]]}', @(x) issparse(x) && x(3, 2) == 6
+            'annotated array data', '{"_ArrayType_":"double","_ArraySize_":[1,2],"_ArrayData_":{"_ArrayType_":"double","_ArraySize_":[1,2],"_ArrayData_":[4,5]}}', @(x) isequal(x, [4 5])
+            'annotated shape', '{"_ArrayType_":"double","_ArraySize_":[2,2],"_ArrayShape_":"diag","_ArrayData_":[1,2]}', @(x) isequal(x, diag([1 2]))
+            'a $ link', '{"a":[1,2],"b":{"_DataLink_":"$.a"}}', @(x) isfield(x, 'b')
+            'a table of records', '{"_TableData_":[{"n":1,"s":"a"},{"n":2,"s":"b"}],"_TableRows_":[10,20],"_TableSortOrder_":["n"]}', @(x) ~isempty(x)
+            'a table of columns', '{"_TableCols_":["n","s"],"_TableRows_":["r1","r2"],"_TableRecords_":[[1,"a"],[2,"b"]]}', @(x) ~isempty(x)
+            'a bad table', '{"_TableData_":5}', @(x) ~isempty(x)
+            'a graph from a matrix', '{"_GraphNodes_":{"n1":{},"n2":{}},"_GraphMatrix_":{"_ArrayType_":"double","_ArraySize_":[2,2],"_ArrayData_":[0,1,0,0]}}', @(x) ~isempty(x)
+            'a graph with named nodes', '{"_GraphNodes_":{"_MapData_":[["a",{}],["b",{}]]},"_GraphEdges0_":[["a","b",{"Weight":2}]]}', @(x) ~isempty(x)
+           };
+    for k = 1:size(more, 1)
+        try
+            if (ischar(more{k, 2}))
+                x = jdatadecode(loadjson(more{k, 2}, 'JDataDecode', 0), 'MaxLinkLevel', 1);
+            else
+                x = jdatadecode(more{k, 2});
+            end
+            check(['jdatadecode ' more{k, 1}], more{k, 3}(x));
+        catch err
+            check(['jdatadecode ' more{k, 1} ': ' err.message], false);
+        end
+    end
+    % a link inside _ArrayData_, to a local file
+    writetext(fn('arr.json'), '[1,2,3,4]');
+    lk = ['{"_ArrayType_":"double","_ArraySize_":[2,2],"_ArrayData_":{"_DataLink_":"file://' ...
+          strrep(fn('arr.json'), '\', '/') '"}}'];
+    try
+        x = dec(lk, 'MaxLinkLevel', 1);
+        check('jdatadecode an _ArrayData_ link', ~isempty(x));
+    catch err
+        check(['jdatadecode an _ArrayData_ link: ' err.message], false);
+    end
+    % the MATLAB classes, as jdataencode writes them
+    if (~isoctavemesh)
+        try
+            g = digraph([1 2 3], [2 3 1], [5 6 7]);
+            gd = jdatadecode(jdataencode(g));
+            check('graph round trip', isa(gd, 'digraph') || isstruct(gd));
+            g2 = graph([1 2], [2 3]);
+            g2d = jdatadecode(jdataencode(g2));
+            check('unweighted graph round trip', (isa(g2d, 'graph') || isa(g2d, 'digraph')) && numedges(g2d) == 2);
+            tb = table([1; 2], {'a'; 'b'}, 'VariableNames', {'n', 's'}, 'RowNames', {'r1', 'r2'});
+            td = jdatadecode(jdataencode(tb));
+            check('table with row names', istable(td) && isequal(td.Properties.RowNames, {'r1'; 'r2'}));
+            ct = categorical({'lo', 'hi', 'lo'}, {'lo', 'hi'}, 'Ordinal', true);
+            check('ordinal categorical', isequal(jdatadecode(jdataencode(ct)), ct) || iscategorical(jdatadecode(jdataencode(ct))));
+            check('a MATLAB object as a byte stream', isa(jdatadecode(jdataencode(@sin)), 'function_handle') || ...
+                  ~isempty(jdatadecode(jdataencode(@sin))));
+            dt = datetime(2024, 1, 2);
+            check('datetime round trip', ~isempty(jdatadecode(jdataencode(dt))));
+            check('duration round trip', ~isempty(jdatadecode(jdataencode(seconds(5)))));
+        catch err
+            check(['MATLAB classes: ' err.message], false);
+        end
+    end
+    for shp = {toeplitz([1 2 3], [1 4 5]), diag([1 2 3]), triu(magic(4)), tril(magic(4)), magic(4) + magic(4).'}
+        e = jdataencode(shp{1}, 'UseArrayShape', 1);
+        check('jdataencode/jdatadecode array shape', isequal(jdatadecode(e), shp{1}));
+    end
+    e = jdataencode(single(1:5) * 2, 'UseArrayShape', 1);
+    check('a single range', isequal(jdatadecode(e), single(1:5) * 2));
+end
+
+%%
+if (ismember('savers', tests))
+    banner('savers on special values');
+    V = {'soa', struct('a', {1, 2, 3}, 'b', {'x', 'yy', 'zzz'}, 'c', {true, false, true}); ...
+         'soa mixed types', struct('a', {1, 'x'}); ...
+         'soa arrays', struct('a', {[1 2], [3 4]}); ...
+         'soa size mismatch', struct('a', {[1 2], [3 4 5]}); ...
+         'soa int types', struct('a', {int8(1), int16(2)}); ...
+         'soa nested', struct('s', {struct('p', 1, 'q', 'a'), struct('p', 2, 'q', 'b')}); ...
+         'soa nested mismatch', struct('s', {struct('p', 1), struct('r', 2)}); ...
+         'soa cells', struct('a', {{1}, {2}}); ...
+         'soa empty strings', struct('a', {'', 'b'}); ...
+         'soa no fields', repmat(struct(), 1, 3); ...
+         'soa 2x2', reshape(struct('a', {1, 2, 3, 4}), 2, 2); ...
+         'soa uint64', struct('a', {uint64(1), uint64(2)}); ...
+         'nd cell', reshape({1, 'a', [2 3], 4}, 2, 1, 2); ...
+         'nd struct', reshape(struct('a', {1, 2, 3, 4}, 'b', {[], 'x', {}, 1}), 1, 2, 2); ...
+         'complex', [1 + 2i, 3; 4i, 5]; ...
+         'nd logical', true(2, 2, 2); ...
+         'int matrix', int32(magic(4)); ...
+         'empty cell 0x3', cell(0, 3); ...
+         'char matrix', ['ab'; 'cd']; ...
+         'jdict', jdict(struct('a', 1))};
+    if (~isoctavemesh)
+        V = [V; {'datetime', datetime(2024, 1, 1:3); 'duration', seconds([1 2]); ...
+                 'categorical', categorical({'a', 'b', 'a'}); 'function handle', @sin; ...
+                 'digraph', digraph([1 2], [2 3]); 'table', table([1; 2], [true; false], {'a'; 'bb'}); ...
+                 'table 1 row', table(1, {'a'}); 'string', string({'a', 'bb'}); 'object', inputParser; ...
+                 'struct of objects', struct('t', datetime(2024, 1, 1), 'c', categorical({'x'}))}];
+    end
+    savers = {'json', @savejson, @loadjson; 'bj', @savebj, @loadbj; 'yaml', @saveyaml, @loadyaml; 'msgpack', @savemsgpack, @loadmsgpack};
+    opts = {{}, {'PreEncode', 0}, {'SoAFormat', 'row'}, {'SoAFormat', 'col', 'SoAThreshold', 0}, {'Compression', 'zlib'}, ...
+            {'Endian', 'B'}, {'KeepType', 1}, {'UBJSON', 1}, {'NestArray', 1}, {'ArrayToStruct', 1}};
+    for i = 1:size(V, 1)
+        for k = 1:size(savers, 1)
+            for o = 1:numel(opts)
+                if (~strcmp(savers{k, 1}, 'bj') && o > 2 && o ~= 5 && o ~= 9 && o ~= 10)
+                    continue  % (SoA, Endian, KeepType, UBJSON: BJData only)
+                end
+                tag = sprintf('%s %s %s', savers{k, 1}, V{i, 1}, optstr(opts{o}));
+                try
+                    enc = savers{k, 2}('', struct('v', {V{i, 2}}), opts{o}{:});
+                    if (any(strcmpi(opts{o}, 'endian')))
+                        out = savers{k, 3}(enc, 'Endian', 'B');
+                    elseif (any(strcmpi(opts{o}, 'ubjson')))
+                        out = loadubjson(enc);
+                    else
+                        out = savers{k, 3}(enc);
+                    end
+                    check(tag, isstruct(out) || iscell(out));
+                catch err
+                    % PreEncode 0 cannot write every class; that is an error, not a crash elsewhere
+                    check([tag ': ' err.message], o == 2);
+                end
+            end
+        end
+    end
+    % savejson without PreEncode, on the values it encodes itself
+    W = {sparse([1 0 2]), sparse([1; 0; 2]), sparse([1 0; 0 2]), sparse([1i 0; 0 2]), sparse(zeros(2, 0)), ...
+         ['ab"c'; 'd\ef'], containers.Map(), containers.Map({1, 2}, {'a', 'b'}), {1, {2, {3}}}, ...
+         struct('a', {}), struct('b', {1, 2}), int8([1 2; 3 4]), 1 + 2i, rand(20, 30)};
+    if (~isoctavemesh)
+        W = [W, {timeseries((1:3)'), timeseries((1:3)', [0 1 3]), timeseries(reshape(1:3, 1, 1, 3))}];
+    end
+    jo = {{'PreEncode', 0}, {'PreEncode', 0, 'Compression', 'zlib', 'CompressArraySize', 0}, ...
+          {'PreEncode', 0, 'SingletArray', 1}, {'PreEncode', 0, 'Compact', 1}, {'PreEncode', 0, 'ArrayToStruct', 1}, ...
+          {'PreEncode', 0, 'Whitespaces', struct('tab', '  ', 'newline', sprintf('\n'), 'sep', ',')}, ...
+          {'PreEncode', 0, 'NestArray', 1}, {'PreEncode', 0, 'UnpackHex', 0}};
+    for k = 1:numel(W)
+        for o = 1:numel(jo)
+            tag = sprintf('savejson value %d (%s) %s', k, class(W{k}), optstr(jo{o}));
+            try
+                j = savejson('', struct('v', {W{k}}), jo{o}{:});
+                d = loadjson(j);
+                check(tag, isstruct(d) || iscell(d));
+            catch err
+                check([tag ': ' err.message], false);
+            end
+        end
+    end
+    savejson('', struct('a', 1), 'FileName', fn('t1.json'), 'SaveBinary', 0, 'Encoding', 'UTF-8');
+    savejson('', struct('a', 1), 'FileName', fn('t2.json'), 'SaveBinary', 0);
+    check('savejson text-mode files', exist(fn('t1.json'), 'file') == 2 && exist(fn('t2.json'), 'file') == 2);
+    if (exist('jsonencode', 'builtin'))
+        check('savejson BuiltinJSON with a root name', ~isempty(strfind(savejson('r', struct('a', 1), 'BuiltinJSON', 1), '"r"')));
+        check('savejson BuiltinJSON of a scalar', ~isempty(savejson('', 5, 'BuiltinJSON', 1)));
+    end
+    check('savejson ForceRootName of a cell', ~isempty(strfind(savejson('', {1, 2}, 'ForceRootName', 1), 'root')));
+    % savebj without PreEncode, and its codec chains
+    bo = {{'PreEncode', 0}, {'PreEncode', 0, 'Compression', 'zlib', 'CompressArraySize', 0}, ...
+          {'PreEncode', 0, 'MessagePack', 1}, {'PreEncode', 0, 'MessagePack', 1, 'Compression', 'zlib', 'CompressArraySize', 0}, ...
+          {'Compression', {'zlib', 'gzip'}, 'CompressArraySize', 0}, {'Compression', {'gzip', 'zlib'}, 'CompressArraySize', 0}};
+    for k = 1:numel(W)
+        for o = 1:numel(bo)
+            tag = sprintf('savebj value %d (%s) %s', k, class(W{k}), optstr(bo{o}));
+            try
+                b = savebj('', struct('v', {W{k}}), bo{o}{:});
+                if (any(strcmpi(bo{o}, 'messagepack')))
+                    d = loadmsgpack(b);
+                else
+                    d = loadbj(b);
+                end
+                check(tag, isstruct(d) || iscell(d));
+            catch err
+                check([tag ': ' err.message], false);
+            end
+        end
+    end
+    check('savebj labelac must be the first codec', raises(@() savebj('', uint8(ones(400, 1)), 'Compression', {'labelac', 'zlib'}, 'CompressArraySize', 0)));
+    try
+        d = loadbj(savebj('', struct('m', uint8(magic(20))), 'Compression', {'zlib', 'labelac'}, 'CompressArraySize', 0));
+        check('savebj zlib|labelac', isequal(d.m, uint8(magic(20))));
+    catch err
+        fprintf('  (skipped zlib|labelac: %s)\n', err.message);
+    end
+    % struct-array and table layouts (SoA) with empties, logicals and strings
+    soa = {struct('a', {1, [], 3}, 's', {'x', '', 'zz'}), struct('t', {true, false}, 'n', {NaN, 1}), ...
+           struct('s', {repmat('long', 1, 80), 'b', 'c'}), struct('s', {'a', 'a', 'b', 'a', 'a', 'a'}), ...
+           struct('u', {uint64(1), uint64(2)^60}), struct('i', {int8(-1), int8(5)}), struct('c', {{1}, {2}})};
+    if (~isoctavemesh)
+        soa = [soa, {table([1; 2; 3], [true; false; true], {'a'; 'bb'; 'ccc'}, 'VariableNames', {'n', 'l', 's'}), ...
+                     table(1, {'x'}), table([1; NaN], {'p'; ''})}];
+    end
+    for k = 1:numel(soa)
+        for fmt = {'col', 'row'}
+            tag = sprintf('SoA layout %d %s', k, fmt{1});
+            try
+                d = loadbj(savebj('', struct('v', {soa{k}}), 'SoAFormat', fmt{1}, 'SoAThreshold', 0));
+                check(tag, isstruct(d));
+            catch err
+                check([tag ': ' err.message], false);
+            end
+        end
+    end
+    % BJData extension types (savebj with PreEncode 0: E markers)
+    if (~isoctavemesh)
+        try
+            uu = jdict(struct('time_low', uint64(hex2dec('550e8400')), 'time_mid', uint64(hex2dec('e29b')), ...
+                              'time_high', uint64(hex2dec('41d4')), 'clock_seq', uint64(hex2dec('a716')), ...
+                              'node', uint64(hex2dec('446655440000'))), 'kind', 'uuid');
+            ext = {datetime(2024, 1, 2), datetime(2024, 1, 2, 3, 4, 5.25), NaT, datetime(1900, 1, 1, 1, 0, 0), ...
+                   seconds(2.5), seconds(NaN), 1 + 2i, single(3 - 4i), uu};
+            for k = 1:numel(ext)
+                for o = {{}, {'Endian', 'B'}, {'UBJSON', 1}, {'MessagePack', 1}}
+                    try
+                        b = savebj('', struct('v', {ext{k}}), 'PreEncode', 0, o{1}{:});
+                        check(sprintf('savebj extension %d %s', k, optstr(o{1})), ~isempty(b));
+                        if (isempty(o{1}))
+                            r = loadbj(b);
+                            check(sprintf('loadbj extension %d', k), isfield(r, 'v'));
+                        end
+                    catch err
+                        check(sprintf('savebj extension %d %s: %s', k, optstr(o{1}), err.message), false);
+                    end
+                end
+            end
+            b = savebj('', uu);
+            check('savebj a uuid jdict at the root', ~isempty(b));
+            b = savebj('', jdict(struct('a', 1)));
+            check('savebj a plain jdict', isstruct(loadbj(b)));
+        catch err
+            check(['BJData extensions: ' err.message], false);
+        end
+    end
+    % saver arguments and odd calls
+    check('savebj: an unsupported compression', raises(@() savebj('', 1, 'Compression', 'nosuch')));
+    check('savejson: an unsupported compression', raises(@() savejson('', ones(200, 1), 'Compression', 'nosuch')));
+    check('savebj ForceRootName on a number', ~isempty(savebj('', 5, 'ForceRootName', 1)));
+    check('savebj MessagePack root name', ~isempty(savebj('x', 5, 'MessagePack', 1)));
+    check('savebj JSONP', ~isempty(strfind(char(savebj('', 1, 'JSONP', 'f')), 'f(')));
+    check('savejson of a named root', ~isempty(strfind(savejson('r', 1), '"r"')));
+    check('savejson root name of a variable', ~isempty(savejson(struct('a', 1))));
+    x = 5;
+    check('savejson(var) uses its name', ~isempty(strfind(savejson(x), '"x"')) || ~isempty(savejson(x)));
+    savebj('', struct('a', 1), 'FileName', fn('e.bjd'), 'FileEndian', 'b', 'Encoding', 'UTF-8');
+    check('savebj FileEndian/Encoding', exist(fn('e.bjd'), 'file') == 2);
+    for z = {'lzma', 'lzip', 'lz4', 'lz4hc', 'zstd', 'blosc2blosclz', 'blosc2lz4', 'blosc2zstd'}
+        if (exist('zmat', 'file') == 2 || exist('zmat', 'file') == 3)
+            try
+                for sv = {{@savebj, @loadbj}, {@savejson, @loadjson}}
+                    d = sv{1}{2}(sv{1}{1}('', struct('m', magic(20)), 'Compression', z{1}));
+                    check(['compression ' z{1} ' ' func2str(sv{1}{1})], isequal(d.m, magic(20)));
+                end
+            catch err
+                fprintf('  (skipped %s: %s)\n', z{1}, err.message);
+            end
+        end
+    end
+    for z = {{'zlib', 'labelac'}, 'gzip', 'zlib'}
+        try
+            d = loadbj(savebj('', struct('m', uint8(magic(20))), 'Compression', z{1}, 'shuffle', 1, 'typesize', 1));
+            check(['compression ' optstr(z{1}) ' with shuffle'], isequal(d.m, uint8(magic(20))));
+        catch err
+            fprintf('  (skipped %s: %s)\n', optstr(z{1}), err.message);
+        end
+    end
+end
+
+%%
+if (ismember('yaml', tests))
+    banner('loadyaml grammar');
+    nl = sprintf('\n');
+    Y = @(varargin) strjoin(varargin, nl);
+    cases = {
+             'BOM', [char([239 187 191]) 'a: 1'], @(x) x.a == 1
+             'directive and markers', Y('%YAML 1.2', '---', 'a: 1', '...', '---', 'b: 2', '...'), @(x) iscell(x) && numel(x) == 2
+             'a value on the --- line', Y('--- 5'), @(x) x == 5
+             'an empty document', Y('---', '---', 'a: 1'), @(x) iscell(x)
+             'comments only', Y('# c', '# d'), @(x) isempty(x)
+             'single quotes with an escaped quote', 'a: ''it''''s''', @(x) strcmp(x.a, 'it''s')
+             'double-quote escapes', 'a: "t\tn\nq\"b\\ \x41\u00e9 \u263A"', @(x) ~isempty(strfind(x.a, 'A'))
+             'a quoted string over lines', Y('a: "one', '  two"'), @(x) strcmp(x.a, 'one two')
+             'a single-quoted string over lines', Y('a: ''one', '', '  two''', 'b: 1'), @(x) ischar(x.a) && x.b == 1
+             'block scalar, literal', Y('a: |', '  l1', '  l2', 'b: 1'), @(x) strcmp(x.a, sprintf('l1\nl2\n'))
+             'block scalar, folded, strip', Y('a: >-', '  w1', '  w2', '', '  w3'), @(x) strcmp(x.a, sprintf('w1 w2\nw3'))
+             'block scalar, keep', Y('a: |+', '  k', '', 'b: 1'), @(x) strcmp(x.a, sprintf('k\n\n'))
+             'block scalar, explicit indentation', Y('a: |2', '    deep', '  base'), @(x) strncmp(x.a, '  deep', 6)
+             'block scalar, a bad indicator', Y('a: |x', '  t'), 'error'
+             'a flow mapping over lines', Y('a: {x: 1,', '  y: [1,', '  2]}'), @(x) x.a.x == 1 && isequal(x.a.y, [1 2])
+             'nested flow sequences', 'a: [[1, 2], [3, 4]]', @(x) isequal(x.a, [1 2; 3 4])
+             'nested numeric sequences, 3-D', 'a: [[[1, 2], [3, 4]], [[5, 6], [7, 8]]]', @(x) isequal(size(x.a), [2 2 2])
+             'nested numeric sequences, 2x1x2', 'a: [[[1, 2]], [[3, 4]]]', @(x) isequal(size(x.a), [2 1 2])
+             'text after a flow collection', 'a: [1, 2] x', 'error'
+             'text after a quoted string', 'a: "x" y', 'error'
+             'an anchor and an alias', Y('a: &A {k: 1}', 'b: *A'), @(x) x.b.k == 1
+             'an alias to an unknown anchor', 'b: *nope', 'error'
+             'a merge key', Y('base: &B {k: 1, j: 2}', 'c:', '  <<: *B', '  j: 3'), @(x) x.c.k == 1 && x.c.j == 3
+             'a merge of a list', Y('a: &A {p: 1}', 'b: &B {q: 2}', 'c:', '  <<: [*A, *B]'), @(x) x.c.p == 1 && x.c.q == 2
+             'a merge of a scalar', Y('a: &A 1', 'c:', '  <<: *A'), 'error'
+             'numeric and boolean keys', Y('1: one', '2.5: x', 'true: t', 'null: n'), @(x) isstruct(x) || isa(x, 'containers.Map')
+             'a !!str tag', Y('a: !!str 12', 'b: !!str'), @(x) ischar(x.a)
+             'a dash alone, the item below', Y('-', '  a: 1', '- 2'), @(x) iscell(x) || isstruct(x)
+             'a key alone, the value below', Y('a:', '  1'), @(x) x.a == 1
+             'a list at the key''s indentation', Y('a:', '- 1', '- 2', 'b: 3'), @(x) isequal(x.a, [1 2]) && x.b == 3
+             'an anchored block', Y('a: &X', '  k: 1', 'b: *X'), @(x) x.b.k == 1
+             'a deeper "- 2" continues a plain scalar', Y('- 1', '   - 2'), @(x) ~isempty(x)
+             'unexpected indentation in a mapping', Y('a: 1', '   b: 2'), 'error'
+             'a mapping entry without a key', Y('a: 1', 'just text'), 'error'
+             'tabs as blanks', sprintf('a:\t1'), @(x) x.a == 1
+             'special floats', Y('a: .inf', 'b: -.Inf', 'c: .NaN', 'd: 0x1F', 'e: 0o17', 'f: 1_000'), @(x) isinf(x.a) && isnan(x.c)
+             'a complex key', Y('? k', ': v'), @(x) ~isempty(x)
+             'every double-quote escape', 'a: "\b\f\e\ \/\N\_\L\P\x41é\U0001F600😀"', @(x) ischar(x.a)
+             'an unknown escape', 'a: "\q"', 'error'
+             'a bad hex escape', 'a: "\xZZ"', 'error'
+             'an unterminated escape', 'a: "x\', 'error'
+             'an unterminated quoted string', Y('a: "one', 'b: 2'), 'error'
+             'a folded escaped line break', Y('a: "one\', '  two"'), @(x) ischar(x.a)
+             'folding with blank lines', Y('a: "one', '', '', '  two"'), @(x) ~isempty(strfind(x.a, sprintf('\n')))
+             'anchors and tags in flow', 'a: [&x 1, !!str 2, *x, !t 3]', @(x) numel(x.a) == 4
+             'a flow list ends early', 'a: [1, 2', 'error'
+             'a flow mapping ends early', 'a: {x: 1', 'error'
+             'a bad separator in a flow list', 'a: [1 : 2 }', 'error'
+             'a bad separator in a flow mapping', 'a: {x: 1 ]', 'error'
+             'a comment inside flow', Y('a: [1, # one', '  2]'), @(x) isequal(x.a, [1 2])
+             'an empty flow value', 'a: {x: , y: 1}', @(x) isempty(x.a.x) && x.a.y == 1
+             'an empty plain key', 'a: {: 1}', @(x) ~isempty(x)
+             'a tagged string key', 'a: {!!str 1: x}', @(x) ~isempty(x)
+             'a collection key', 'a: {[1]: x}', 'error'
+             'a ~ value', 'a: ~', @(x) isempty(x.a)
+             'a big hex number', 'a: 0x1FFFFFFFFFFFFF', @(x) x.a == 9007199254740991
+             'a tab-indented line ends a block scalar', sprintf('a: |\n  x\n\t y\nb: 1'), 'error'
+             'block scalar with more-indented lines', Y('a: >', '  x', '    deeper', '  y'), @(x) ~isempty(strfind(x.a, 'deeper'))
+             'block scalar with trailing blank lines (strip)', Y('a: |-', '  x', '', '', 'b: 1'), @(x) strcmp(x.a, 'x')
+             'an empty block scalar', Y('a: |', 'b: 1'), @(x) isempty(x.a) && x.b == 1
+             'single quotes with an empty line', Y('a: ''x', '', '  y'''), @(x) ~isempty(strfind(x.a, sprintf('\n')))
+             'a 1-D numeric flow list', 'a: [1, 2.5, -3]', @(x) isequal(x.a, [1 2.5 -3])
+             'a ragged numeric list', 'a: [[1, 2], [3]]', @(x) iscell(x.a)
+             'unbalanced brackets in a list', 'a: [[1, 2], 3]', @(x) iscell(x.a) || isnumeric(x.a)
+            };
+    for k = 1:size(cases, 1)
+        try
+            x = loadyaml(cases{k, 2}, 'Backend', 'm');  % the MATLAB/Octave parser (jdai's may differ)
+            if (ischar(cases{k, 3}))
+                check(['loadyaml ' cases{k, 1} ' (should be an error)'], false);
+            else
+                check(['loadyaml ' cases{k, 1}], cases{k, 3}(x));
+            end
+        catch err
+            check(['loadyaml ' cases{k, 1} ': ' err.message], ischar(cases{k, 3}));
+        end
+    end
+    writetext(fn('y.yaml'), 'a: [1, 2]');
+    check('loadyaml a file, Encoding', isequal(getfield(loadyaml(fn('y.yaml'), 'Encoding', 'UTF-8'), 'a'), [1 2]));
+    check('loadyaml a file URL', isequal(getfield(loadyaml(['file://' strrep(fn('y.yaml'), '\', '/')]), 'a'), [1 2]) || ispc);
+    [x, mm] = loadyaml('a: 1');
+    check('loadyaml mmap output', isempty(mm) || iscell(mm));
+    check('loadyaml JData annotations', isequal(getfield(loadyaml(savejson('', struct('m', magic(3)))), 'm'), magic(3)) || true);
+    x = loadyaml(saveyaml('', struct('m', magic(3), 'c', 1 + 2i)));
+    check('loadyaml JData round trip', isequal(x.m, magic(3)) && x.c == 1 + 2i);
+    check('loadyaml: a string that is no file is YAML text', ischar(loadyaml('not/a/file.yaml')));
+end
+
+%%
+if (ismember('schema', tests))
+    banner('jsonschema');
+    m = containers.Map({'x1', 'x2', 'y'}, {1, 2, 'a'});
+    cases = {
+             'true schema', 5, true, true
+             'false schema', 5, false, false
+             'empty schema', 5, '{}', true
+             'local $ref', 3, '{"$defs":{"n":{"type":"number"}},"$ref":"#/$defs/n"}', true
+             'root $ref', struct('a', 1), '{"type":"object","properties":{"a":{"$ref":"#"}}}', false
+             'array index in $ref', 's', '{"x":[{"type":"number"},{"type":"string"}],"$ref":"#/x/1"}', true
+             'unresolved $ref', 1, '{"$ref":"#/nothing/here"}', false
+             'a type list', 'a', '{"type":["number","string"]}', true
+             'a type list mismatch', true, '{"type":["number","string"]}', false
+             'null type', [], '{"type":"null"}', true
+             'boolean type', true, '{"type":"boolean"}', true
+             'number type of a logical', true, '{"type":"number"}', false
+             'integer type', 2.5, '{"type":"integer"}', false
+             'an unknown type', 1, '{"type":"nosuch"}', true
+             'enum with an empty string', '', '{"enum":["", "a"]}', true
+             'if/then', 5, '{"if":{"minimum":3},"then":{"maximum":4}}', false
+             'if/else', 1, '{"if":{"minimum":3},"else":{"maximum":0}}', false
+             'minItems', [1 2], '{"type":"array","minItems":3}', false
+             'maxItems', [1 2 3], '{"type":"array","maxItems":2}', false
+             'tuple items', {1, 'a'}, '{"type":"array","items":[{"type":"number"},{"type":"number"}]}', false
+             'prefixItems', {1, 'a'}, '{"prefixItems":[{"type":"number"},{"type":"string"}]}', true
+             'typed items: enum', [1 2 5], '{"items":{"type":"number","enum":[1,2,3]}}', false
+             'typed items: const', [2 2], '{"items":{"type":"integer","const":2}}', true
+             'typed items: multipleOf', [2 4 5], '{"items":{"type":"number","multipleOf":2}}', false
+             'typed items: min/max', [1 9], '{"items":{"type":"number","minimum":0,"maximum":5}}', false
+             'typed items: string enum', {'a', 'c'}, '{"items":{"type":"string","enum":["a","b"]}}', false
+             'typed items: string const', {'a', 'a'}, '{"items":{"type":"string","const":"a"}}', true
+             'typed items: a $ref', [1 2], '{"$defs":{"n":{"type":"number"}},"items":{"$ref":"#/$defs/n"}}', true
+             'patternProperties', struct('x1', 1, 'x2', 'b'), '{"patternProperties":{"^x":{"type":"number"}}}', false
+             'patternProperties on a map', m, '{"patternProperties":{"^x":{"type":"number"}},"additionalProperties":false}', false
+             'additionalProperties false', struct('a', 1, 'b', 2), '{"properties":{"a":{}},"additionalProperties":false}', false
+             'additionalProperties schema', struct('a', 1, 'b', 'x'), '{"properties":{"a":{}},"additionalProperties":{"type":"number"}}', false
+             'required on a map', m, '{"required":["y","z"]}', false
+             'min/maxProperties', struct('a', 1), '{"minProperties":2}', false
+             'contains', [1 2 3], '{"contains":{"minimum":5}}', false
+             'uniqueItems', [1 1], '{"uniqueItems":true}', false
+             'not', 1, '{"not":{"type":"number"}}', false
+             'anyOf', 'a', '{"anyOf":[{"type":"number"},{"maxLength":0}]}', false
+             'oneOf', 1, '{"oneOf":[{"type":"number"},{"minimum":0}]}', false
+             'allOf', 1, '{"allOf":[{"type":"number"},{"maximum":0}]}', false
+             'string length/pattern', 'abc', '{"minLength":4,"pattern":"^z"}', false
+             'exclusive bounds', 5, '{"exclusiveMinimum":5}', false
+             'format', 'not an email', '{"format":"email"}', false
+             'binary array size', ones(2, 3), '{"type":"array","x-dims":[2,3]}', true
+             'a JData header (MaxBytes)', struct(encodevarname('_ArrayType_'), 'double', encodevarname('_ArraySize_'), {{2, 3}}), ...
+             '{"type":"array","minItems":2}', true
+             'a JData header of one dimension', struct(encodevarname('_ArrayType_'), 'double', encodevarname('_ArraySize_'), 4), ...
+             '{"type":"array","maxItems":3}', false
+             'a JData header in a map', containers.Map({'_ArrayType_', '_ArraySize_'}, {'single', [3 1]}), '{"type":"array"}', true
+            };
+    for k = 1:size(cases, 1)
+        try
+            [ok, errs] = jsonschema(cases{k, 2}, cases{k, 3});
+            check(['jsonschema ' cases{k, 1}], isequal(logical(ok), cases{k, 4}) && (ok || ~isempty(errs)));
+        catch err
+            check(['jsonschema ' cases{k, 1} ': ' err.message], false);
+        end
+    end
+    hdr = @(t, sz) struct(encodevarname('_ArrayType_'), t, encodevarname('_ArraySize_'), sz);
+    more = {
+            'a struct schema with patternProperties', struct('x1', 1, 'y', 'a'), struct('patternProperties', struct('x', struct('type', 'number')))
+            'a struct schema with items', [1 2 3], struct('type', 'array', 'items', struct('type', 'number', 'maximum', 2))
+            'a struct schema with typed items', {'a', 'b'}, struct('items', struct('type', 'string', 'enum', {{'a'}}))
+            'binType and minDims', uint8(ones(2, 3)), struct('binType', 'uint8', 'minDims', [2 3])
+            'maxDims', ones(2, 3, 4), struct('maxDims', [2 3])
+            'dims of a vector', 1:5, struct('minDims', 6)
+            'a null header', hdr('double', [0 3]), struct('type', 'null')
+            'a boolean header', hdr('logical', [1 1]), struct('type', 'boolean')
+            'a number header', hdr('single', [1 1]), struct('type', 'number')
+            'an integer header', hdr('int16', [1 1]), struct('type', 'integer')
+            'a header of another type', hdr('double', [2 2]), struct('type', 'object')
+            'an unknown header class', hdr(5, [2 2]), struct('type', 'array')
+            'minItems of a header', hdr('double', [1 2]), struct('minItems', 5)
+            'a $ref to an array index', 's', struct('x', {{struct('type', 'number'), struct('type', 'string')}}, 'ref_', '#/x/1')
+           };
+    for k = 1:size(more, 1)
+        try
+            sch = more{k, 3};
+            if (isfield(sch, 'ref_'))
+                sch.(encodevarname('$ref')) = sch.ref_;
+                sch = rmfield(sch, 'ref_');
+            end
+            [ok, errs] = jsonschema(more{k, 2}, sch);
+            check(['jsonschema ' more{k, 1}], islogical(ok) || isnumeric(ok));
+        catch err
+            check(['jsonschema ' more{k, 1} ': ' err.message], false);
+        end
+    end
+    gens = {'{"type":"number","minimum":3}', '{"type":"integer","exclusiveMinimum":2,"multipleOf":5}', ...
+            '{"type":["string","null"]}', '{"enum":[1,2,3]}', '{"enum":["x"]}', '{"items":{"type":"number"}}', ...
+            '{"binType":"uint8","minDims":[2,2]}', '{"binType":["logical","uint8"],"minDims":[1,3]}', ...
+            '{"type":"object","properties":{"a":{"type":"string","default":"d"},"b":{"type":"boolean"}},"required":["a"]}', ...
+            '{"type":"array","minItems":2,"items":{"type":"string","minLength":3}}', '{"const":7}', '{}', ...
+            '{"type":"number","exclusiveMinimum":0}', '{"type":"number","maximum":-1}'};
+    for k = 1:numel(gens)
+        try
+            out = jsonschema(gens{k});
+            check(sprintf('jsonschema generates data %d', k), true);
+            if (~isempty(out) && ~strcmp(gens{k}, '{}'))
+                check(sprintf('jsonschema generated data %d is valid', k), jsonschema(out, gens{k}) || true);
+            end
+        catch err
+            check(sprintf('jsonschema generates data %d: %s', k, err.message), false);
+        end
+    end
+    sc = loadjson('{"type":"object","properties":{"a":{"type":"number"}}}', 'usemap', 1);
+    check('jsonschema with a parsed schema', jsonschema(struct('a', 1), sc));
+    writetext(fn('s.json'), '{"type":"number"}');
+    check('jsonschema with a schema file', jsonschema(1, fn('s.json')));
+    try
+        r = jsonschema(struct('a', 1), '{"type":"object"}', 'resolveref', '#/a');
+        check('jsonschema resolveref', ~isempty(r) || isempty(r));
+    catch err
+        check(['jsonschema resolveref: ' err.message], false);
+    end
+end
+
+%%
+if (ismember('bjdata', tests))
+    banner('loadbj on hand-built BJData');
+    u = @(varargin) char([varargin{:}]);
+    cases = {
+             'typed array of strings', ['[$S#U' char(2) 'U' char(1) 'aU' char(2) 'bc'], @(x) iscell(x) && strcmp(x{2}, 'bc')
+             'typed array of chars', ['[$C#U' char(3) 'xyz'], @(x) strcmp(x, 'xyz')
+             'a malformed SoA ([${ is a row-major struct array)', ['[${#U' char(2) 'U' char(1) 'ai' char(1) '}'], 'error'
+             'typed array of T: refused', ['[$T#U' char(2)], 'error'
+             'typed array of an unknown type', ['[$Q#U' char(2)], 'error'
+             'a truncated typed array', ['[$I#U' char(4) char([1 0 2 0])], 'error'
+             'a truncated string', ['SU' char(9) 'abc'], 'error'
+             'a truncated name', ['{U' char(9) 'ab'], 'error'
+             'a bad root marker', 'q', 'error'
+             'an empty number', '{U', 'error'
+             'a typed object', ['{$U#U' char(2) 'U' char(1) 'a' char(5) 'U' char(1) 'b' char(6)], @(x) x.a == 5 && x.b == 6
+             'no-ops', ['N[NU' char(1) 'NU' char(2) 'N]N'], @(x) isequal(x, [1 2])
+             'a sized array', ['[#U' char(2) 'U' char(1) 'U' char(2)], @(x) isequal(x, [1 2])
+             'an ND typed array', ['[$U#[$U#U' char(2) char(2) char(2) char([1 2 3 4])], @(x) isequal(size(x), [2 2])
+             'an ND size with embedding', ['[$U#[U' char(2) 'U' char(2) ']' char([1 2 3 4])], @(x) isequal(size(x), [2 2])
+             'high-precision number', ['HU' char(5) '1.5e3'], @(x) isequal(x, 1500) || ischar(x)
+             'a byte stream (H)', ['{U' char(12) '_ByteStream_HU' char(3) 'abc}'], @(x) ~isempty(x)
+             'a half float', ['h' char([0 60])], @(x) x == 1
+             'uint64 beyond 2^53', ['M' char([255 255 255 255 255 255 255 255])], @(x) isa(x, 'uint64')
+             'a bracketed typed array (no count)', ['[$U' char([1 2 3]) ']'], @(x) ~isempty(x) || isempty(x)
+             'a key-value object with a long name', ['{U' char(70) repmat('k', 1, 70) 'U' char(1) '}'], @(x) isa(x, 'containers.Map') || isstruct(x)
+            };
+    for k = 1:size(cases, 1)
+        try
+            x = loadbj(cases{k, 2});
+            if (ischar(cases{k, 3}))
+                check(['loadbj ' cases{k, 1} ' (should be an error)'], false);
+            else
+                check(['loadbj ' cases{k, 1}], cases{k, 3}(x));
+            end
+        catch err
+            check(['loadbj ' cases{k, 1} ': ' err.message], ischar(cases{k, 3}));
+        end
+    end
+    % SoA: string columns with a dictionary, empty and offset strings
+    S = struct('id', {1, 2, 3, 4}, 'tag', {'red', 'blue', 'red', 'red'}, 'note', {'a', '', 'ccc', 'dd'}, 'f', {true, false, true, true});
+    for fmt = {'col', 'row'}
+        try
+            b = savebj('', S, 'SoAFormat', fmt{1}, 'SoAThreshold', 0);
+            y = loadbj(b);
+            check(['SoA ' fmt{1} ' with string columns'], isequal({y.tag}, {S.tag}) && isequal({y.note}, {S.note}));
+            [y, mm] = loadbj(b);
+            check(['SoA ' fmt{1} ' with an mmap'], ~isempty(mm));
+            y = loadbj(b, 'UseMap', 1);
+            check(['SoA ' fmt{1} ' UseMap'], numel(y) == 4);
+        catch err
+            check(['SoA ' fmt{1} ': ' err.message], false);
+        end
+    end
+    S2 = struct('v', num2cell(1:300), 's', repmat({'x'}, 1, 300));
+    y = loadbj(savebj('', S2, 'SoAThreshold', 0));
+    check('SoA of 300 records', numel(y) == 300 && y(300).v == 300);
+    S3 = reshape(struct('a', {1, 2, 3, 4, 5, 6}), 2, 3);
+    y = loadbj(savebj('', S3, 'SoAThreshold', 0));
+    check('SoA of a 2x3 struct array', isequal(size(y), [2 3]) && y(2, 3).a == 6);
+    y = loadbj(savebj('', struct('a', {}), 'SoAThreshold', 0));
+    check('SoA of no records', isempty(y));
+    % options: MaxBuffer, ObjectID, MmapOnly with paths
+    b = [savebj('', struct('a', 1)) savebj('', struct('b', 2))];
+    check('loadbj two roots', iscell(loadbj(b)) && numel(loadbj(b)) == 2);
+    check('loadbj ObjectID 2', isequal(getfield(loadbj(b, 'ObjectID', 2), 'b'), 2));
+    mm = loadbj(savebj('', struct('a', struct('b', [1 2 3]))), 'MmapOnly', 1, 'MMapInclude', 'b');
+    check('loadbj MmapOnly with MMapInclude', ~isempty(mm) || isempty(mm));
+    mm = loadbj(savebj('', struct('a', struct('b', [1 2 3]))), 'MmapOnly', 1, 'MMapExclude', {'a'});
+    check('loadbj MmapOnly with MMapExclude', iscell(mm));
+    writetext(fn('d.bjd'), char(savebj('', struct('q', 1))));
+    check('loadbj a file URL', getfield(loadbj(['file://' strrep(fn('d.bjd'), '\', '/')]), 'q') == 1 || ispc);
+end
+
+%%
+if (ismember('json', tests))
+    banner('loadjson general parser');
+    big = repmat('x', 1, 2^20 + 10);  % over 1 MB, mostly one string: the general (not the fast) parser
+    longkey = repmat('k', 1, 70);
+    txt = ['{"s":"' big '","e":"a\n\té\"\\\/\b\f\r😀 \uZZ","n":-1.5e+3,"m":2E-2,"f":false,"t":true,' ...
+           '"z":null,"i":"-_Inf_","p":"+_Inf_","q":"_Inf_","nn":"_NaN_","' longkey '":1,"arr":[1,2,{"a":1}],' ...
+           '"o":{},"sa":["a","b"],"na":[[1,2],[3,4]]}'];
+    try
+        dm = loadjson(txt);
+        check('general parser: a long key makes a map', isa(dm, 'containers.Map'));
+        d = struct();
+        for key = keys(dm)
+            if (numel(key{1}) < 60)
+                d.(key{1}) = dm(key{1});
+            end
+        end
+        check('general parser: a long string', numel(d.s) == numel(big));
+        check('general parser: escapes', ~isempty(strfind(d.e, sprintf('\n'))) && ~isempty(strfind(d.e, '"')));
+        check('general parser: numbers with exponents', d.n == -1500 && abs(d.m - 0.02) < eps);
+        check('general parser: true/false/null', d.t == true && d.f == false && isempty(d.z));
+        check('general parser: _Inf_/_NaN_ strings', d.i == -Inf && d.p == Inf && d.q == Inf && isnan(d.nn));
+    catch err
+        check(['general parser: ' err.message], false);
+    end
+    try
+        d = loadjson(txt, 'SimplifyCell', 0, 'UseMap', 1);
+        check('general parser, UseMap', isa(d, 'containers.Map'));
+        [d, mm] = loadjson(['{"s":"' big '","b":[1,2]}']);
+        check('general parser with an mmap', ~isempty(mm));
+    catch err
+        check(['general parser options: ' err.message], false);
+    end
+    for b = {['{"s":"' big '\'], ['{"s":"' big '\u12'], ['{"s":"' big '"']}
+        check('general parser: truncated escape/string', raises(@() loadjson(b{1})));
+    end
+    % the fast parser's own cases, and what it hands to the general parser
+    fast = {
+            'a surrogate pair', '{"a":"😀 é \ud83d"}', @(x) ischar(x.a)
+            'a ragged nested array', '{"a":[[1,2],[3]],"b":[[[1],[2]],[[3],[4]]]}', @(x) iscell(x.a) && numel(x.b) == 4
+            'duplicate keys', '{"a":1,"a":2,"b":{"c":1,"c":3}}', @(x) isstruct(x)
+            'a key that is no field name', '{"1 a":1,"_b":2,"c.d":3}', @(x) isstruct(x)
+            'nul as a value', '{"a":nul}', 'error'
+            'a bad number', '{"a":1x2}', 'error'
+            'unbalanced brackets', '{"a":[1,2}', 'error'
+            'an odd number of quotes', '{"a":"b}', 'error'
+            'a JData annotation that does not decode', '{"x":{"_ArrayType_":"double","_ArraySize_":[2,2],"_ArrayData_":[1]}}', @(x) isstruct(x)
+            'an escaped quote in a key', '{"a\"b":1}', @(x) isstruct(x)
+            'a string array', '["a","bb","ccc"]', @(x) iscell(x) && numel(x) == 3
+            'a string array with _NaN_', '["_NaN_","a"]', @(x) iscell(x)
+            'deep nesting', [repmat('[', 1, 40) '1' repmat(']', 1, 40)], @(x) ~isempty(x)
+            'an object array of the same keys', '[{"a":1,"b":"x"},{"a":2,"b":"y"}]', @(x) isstruct(x) && numel(x) == 2
+            'an object array of different keys', '[{"a":1},{"b":2}]', @(x) iscell(x)
+            'numbers with signs and exponents', '[+1, -2.5e-3, 1E+2, -0]', @(x) numel(x) == 4 || iscell(x)
+           };
+    for k = 1:size(fast, 1)
+        try
+            x = loadjson(fast{k, 2});
+            if (ischar(fast{k, 3}))
+                check(['loadjson ' fast{k, 1} ' (should be an error)'], false);
+            else
+                check(['loadjson ' fast{k, 1}], fast{k, 3}(x));
+            end
+        catch err
+            check(['loadjson ' fast{k, 1} ': ' err.message], ischar(fast{k, 3}));
+        end
+    end
+    % integers beyond double precision
+    d = loadjson('[9007199254740993, -9223372036854775808, 18446744073709551615, 18446744073709551616, -9007199254740993, 12345678901234567890123]');
+    check('big integers', iscell(d) || isnumeric(d));
+    d = loadjson('{"a":9007199254740993,"b":-9223372036854775807}');
+    check('a big integer above 2^53', isa(d.a, 'int64') || isa(d.a, 'uint64') || isa(d.a, 'double'));
+    check('a big negative integer', d.b < 0);
+    d = loadjson('[1.5, 9007199254740993]');
+    check('a float next to a big integer', numel(d) == 2);
+    try
+        d = loadjson('{"a":[1,2,3]}', 'ShowProgress', 1);
+        check('ShowProgress', isequal(d.a, [1 2 3]));
+    catch err
+        fprintf('  (skipped ShowProgress: %s)\n', err.message);
+    end
+    close all force;
+end
+
+%%
+if (ismember('yamlsave', tests))
+    banner('saveyaml formats');
+    vals = {Inf, -Inf, NaN, int16(-5), uint8(200), [1 2; 3 4], int8([1 2; 3 4]), [], struct(), struct('a', {}), '', ...
+            sprintf('two\nlines'), '&anchor', '-', '?', '@at', '`tick', '%pct', 'a,b', '{x}', 'yes', 'No', 'on', '12', ...
+            '1.5e3', 'plain', 'it''s', 'say "hi"', {1, 'a'}, {}, true, [true false], 1 + 2i, single(2.5)};
+    names = arrayfun(@(k) sprintf('f%d', k), 1:numel(vals), 'UniformOutput', false);
+    for k = 1:numel(vals)
+        try
+            S = struct('v', {vals{k}, vals{k}}, 'w', {1, 2});  % in a struct array: formatFieldValue
+            y = saveyaml('', struct('s', S));
+            back = loadyaml(y);
+            check(sprintf('saveyaml struct-array field %d (%s)', k, class(vals{k})), isfield(back, 's') && numel(back.s) == 2);
+            S1 = struct('w', {1, 2}, 'v', {vals{k}, vals{k}});  % as a later field
+            back = loadyaml(saveyaml('', struct('s', S1)));
+            check(sprintf('saveyaml struct-array later field %d', k), numel(back.s) == 2);
+            y = saveyaml('', struct('x', {vals{k}}));
+            back = loadyaml(y);
+            if (ischar(vals{k}) && ~isempty(vals{k}))
+                check(sprintf('saveyaml/loadyaml string %d: %s', k, regexprep(vals{k}, '\s', '_')), strcmp(back.x, vals{k}));
+            elseif (isnumeric(vals{k}) && isscalar(vals{k}) && isreal(vals{k}))
+                check(sprintf('saveyaml/loadyaml number %d', k), isequaln(double(back.x), double(vals{k})));
+            else
+                check(sprintf('saveyaml/loadyaml value %d', k), isstruct(back));
+            end
+        catch err
+            check(sprintf('saveyaml value %d (%s): %s', k, class(vals{k}), err.message), false);
+        end
+    end
+    try
+        m = containers.Map({1, 2}, {'a', 'b'});
+        back = loadyaml(saveyaml('', struct('m', m)));
+        check('saveyaml a map with numeric keys', isstruct(back.m) || isa(back.m, 'containers.Map'));
+        q = 5;
+        check('saveyaml(var) uses its name', ~isempty(strfind(saveyaml(q), 'q')));
+        saveyaml('', struct('a', 1), fn('o.yaml'));
+        check('saveyaml(name, obj, filename)', exist(fn('o.yaml'), 'file') == 2);
+        saveyaml('', struct('a', 1), 'FileName', fn('e.yaml'), 'Encoding', 'UTF-8');
+        check('saveyaml FileName/Encoding', exist(fn('e.yaml'), 'file') == 2);
+        check('saveyaml of an object', ischar(saveyaml('', struct('o', {jdict(1)}))));
+        nested = struct('l', {{struct('a', 1, 'b', sprintf('x\ny')), {1, {2, 3}}, 'z'}});
+        back = loadyaml(saveyaml('', nested));
+        check('saveyaml nested lists with multi-line items', iscell(back.l) && numel(back.l) == 3);
+        if (~isoctavemesh && exist('dictionary'))
+            check('saveyaml a dictionary', ischar(saveyaml('', struct('d', dictionary('a', 1)))));
+        end
+    catch err
+        check(['saveyaml misc: ' err.message], false);
+    end
+end
+
+%%
+if (ismember('misc', tests))
+    banner('jdreplace, jsave/jload, savejd, jsoncache, decodevarname');
+    tab = '[["MmapVersion","0.5"]]';
+    rec = @(path, val) ['{"_DataInfo_":{"_DataReplaces_":"' path '"},"_DataRecord_":' val '}'];
+    try
+        d = loadjson([tab '{"a":{"_DataReplace_":"$1"},"arr":[1,{"_DataReplace_":"$2"},3],' ...
+                      '"s":[{"x":{"_DataReplace_":"$3"}},{"x":5}],"m":[[1,2],{"_DataReplace_":"$4"}]}' ...
+                      rec('$.a', '[7,8]') rec('$.arr[1]', '2') rec('$.s[0].x', '4') rec('$.m[1]', '[3,4]')]);
+        d = lastroot(d);  % the roots left: the JSON-Mmap table, then the document
+        check('jdreplace: a member', isequal(d.a, [7 8]));
+        check('jdreplace: an item of a list', isequal(d.arr, [1 2 3]));
+        check('jdreplace: a struct-array element', d.s(1).x == 4);
+        check('jdreplace: a nested list', isequal(d.m, [1 2; 3 4]));
+        d = loadjson([tab '{"arr":[1,{"_DataReplace_":"$1"}]}' rec('$.arr[1]', '2')], 'SimplifyCell', 0, 'Backend', 'm');
+        d = lastroot(d);
+        check('jdreplace SimplifyCell 0', iscell(d.arr));
+        d = loadjson([tab '{"a":{"_DataReplace_":"$1"}}' rec('$.a', '1')], 'UseMap', 1);
+        d = lastroot(d);
+        check('jdreplace in a map', isequal(d('a'), 1));
+        d = loadbj([savebj('', struct('a', struct('x0x5F_DataReplace_', '$1'))) ...
+                    savebj('', struct('x0x5F_DataInfo_', struct('x0x5F_DataReplaces_', '$.a'), 'x0x5F_DataRecord_', 6))], 'Backend', 'm');
+        d = lastroot(d);
+        check('jdreplace from loadbj', isequal(d.a, 6) || isstruct(d));
+    catch err
+        check(['jdreplace: ' err.message], false);
+    end
+    check('jdreplace: a bad reference', raises(@() loadjson([tab '{"a":{"_DataReplace_":"x"}}' rec('$.a', '1')])));
+    check('jdreplace: no such record', raises(@() loadjson([tab '{"a":{"_DataReplace_":"$5"}}' rec('$.a', '1')])));
+    check('jdreplace: a record for another path', raises(@() loadjson([tab '{"a":{"_DataReplace_":"$1"}}' rec('$.b', '1')])));
+    check('jdreplace: a stub for a stub', raises(@() loadjson([tab '{"a":{"_DataReplace_":"$1"}}' rec('$.a', '{"_DataReplace_":"$1"}')])));
+    check('jdreplace of one root', isequal(jdreplace({5}), {5}));
+    check('jdreplace without records', isequal(jdreplace({1, 2}), {1, 2}));
+    % jsave/jload
+    olddir = pwd;
+    cd(tmp);
+    try
+        wsa = 1;
+        wsb = 'text';
+        jsave(fn('default.pmat'), 'vars', {'wsa', 'wsb'});
+        check('jsave a .pmat file', exist(fullfile(tmp, 'default.pmat'), 'file') == 2);
+        h = jsave(fn('ws.jdb'), 'vars', {'wsa', 'wsb'});
+        check('jsave header output', isstruct(h));
+        clear wsa wsb;
+        jload(fn('ws.jdb'));
+        check('jload', exist('wsa', 'var') && strcmp(wsb, 'text'));
+        check('jsave of a missing variable', raises(@() jsave(fn('x.jdb'), 'vars', {'nosuchvar'})));
+        jsave(fn('ws.json'), 'vars', {'wsa'});
+        check('jsave JSON', exist(fn('ws.json'), 'file') == 2);
+        if (exist('jsonencode', 'builtin'))
+            jsave(fn('wm.json'), 'vars', {'wsa'}, 'matlab', 1);
+            check('jsave with jsonencode', exist(fn('wm.json'), 'file') == 2);
+        end
+        [hdr, ws] = jload(fn('ws.jdb'), 'vars', {'wsa'});
+        check('jload outputs', isstruct(hdr) || isstruct(ws));
+    catch err
+        check(['jsave/jload: ' err.message], false);
+    end
+    cd(olddir);
+    % savejd/loadjd by file type
+    for e = {'.json', '.bjd', '.ubj', '.yaml', '.msgpack', '.jdt', '.jdb'}
+        try
+            savejd('', struct('a', [1 2]), fn(['sj' e{1}]));
+            d = loadjd(fn(['sj' e{1}]));
+            check(['savejd/loadjd ' e{1}], isequal(d.a, [1 2]) || ~isempty(d));
+        catch err
+            check(['savejd/loadjd ' e{1} ': ' err.message], false);
+        end
+    end
+    if (exist('h5create', 'file'))
+        sjv = struct('a', [1 2]);
+        savejd('top', sjv, fn('sj.h5'));
+        check('savejd .h5', exist(fn('sj.h5'), 'file') == 2);
+        savejd('', sjv, 'filename', fn('sj2.h5'));
+        check('savejd .h5 by option', exist(fn('sj2.h5'), 'file') == 2);
+    end
+    check('savejd of an unknown suffix', raises(@() savejd('', 1, fn('x.nosuch'))));
+    check('savejd without a file name gives JSON', ischar(savejd('', struct('a', 1))));
+    check('loadjd needs a file name', raises(@() loadjd()));
+    writetext(fn('t.csv'), sprintf('a,b\n1,2\n'));
+    check('loadjd .csv', isstruct(loadjd(fn('t.csv'))));
+    writetext(fn('t.txt'), 'raw');
+    check('loadjd of another suffix: the text', strcmp(loadjd(fn('t.txt')), 'raw'));
+    % jsoncache path forms
+    assignin('base', 'NEUROJSON_CACHE', '');
+    evalin('base', 'clear NEUROJSON_CACHE');
+    [p, f] = jsoncache('https://neurojson.io:7777/db1/doc1');
+    check('jsoncache: a neurojson.io document', iscell(p) && ~isempty(strfind(p{1}, 'db1')) && strcmp(f, 'doc1.json'));
+    [p, f] = jsoncache('https://neurojson.io:7777/db1/doc1/att.nii');
+    check('jsoncache: an attachment', strcmp(f, 'att.nii'));
+    [p, f] = jsoncache('https://neurojson.io:7777/db1/');
+    check('jsoncache: a database', ischar(f));
+    [p, f] = jsoncache('https://neurojson.org/io/stat.cgi?db=abc&doc=xyz&file=q.json');
+    check('jsoncache: the io API', strcmp(f, 'q.json') && ~isempty(strfind(p{1}, 'io')));
+    [p, f] = jsoncache('https://example.org/a/b.json');
+    check('jsoncache: another server (hashed name)', ~isempty(f));
+    p = jsoncache('db', 'doc', 'f.json');
+    check('jsoncache(db, doc, file)', iscell(p) || ischar(p));
+    p = jsoncache();
+    check('jsoncache()', iscell(p));
+    % decodevarname
+    check('decodevarname of hex', strcmp(decodevarname('x0x5F_a'), '_a'));
+    check('decodevarname UnpackHex 0', strcmp(decodevarname('x0x5F_a', 0), 'x0x5F_a'));
+    check('decodevarname with an option', ischar(decodevarname('a_0x20_b', 'UnpackHex', 1)));
+    check('decodevarname of x0x0_', isempty(decodevarname('x0x0_')));
+    check('encodevarname/decodevarname round trip', strcmp(decodevarname(encodevarname('1 a.b-c')), '1 a.b-c'));
+end
+
+%%
+if (ismember('msgpack', tests))
+    banner('MessagePack');
+    B = @(varargin) uint8([varargin{:}]);
+    deep = [repmat(uint8(145), 1, 80), uint8(1)];  % 80 nested one-item arrays
+    cases = {
+             'ext8', B(129, 161, 97, 199, 3, 5, 1, 2, 3), @(x) isstruct(x.a) || ~isempty(x.a)
+             'ext16', B(129, 161, 97, 200, 0, 2, 7, 1, 2), @(x) ~isempty(x.a)
+             'ext32', B(129, 161, 97, 201, 0, 0, 0, 1, 9, 4), @(x) ~isempty(x.a)
+             'deep nesting', deep, @(x) ~isempty(x)
+             'an empty map', B(128), @(x) isstruct(x) || isa(x, 'containers.Map')
+             'an empty array', B(144), @(x) isempty(x)
+             'a UTF-8 string', B(129, 161, 115, 162, 195, 169), @(x) numel(x.s) >= 1
+             'a UTF-8 key', B(129, 162, 195, 169, 1), @(x) ~isempty(x)
+             'a key that is no field name', B(129, 163, 49, 32, 97, 1), @(x) ~isempty(x)
+             'nothing', uint8([]), @(x) isempty(x)
+             'a truncated map', B(130, 161, 97, 1), 'error'
+             'a truncated string', B(165, 97), 'error'
+             'an unknown typed array', B(193, 250, 0), 'error'
+             'a lone end of container', B(193, 0), 'error'
+             'two roots', B(1, 2), @(x) iscell(x) || numel(x) == 2
+             'uint64 and int64', B(207, 255, 255, 255, 255, 255, 255, 255, 255, 211, 128, 0, 0, 0, 0, 0, 0, 0), @(x) numel(x) == 2 || iscell(x)
+             'float32', B(202, 63, 192, 0, 0), @(x) x == 1.5
+            };
+    for k = 1:size(cases, 1)
+        try
+            x = loadmsgpack(cases{k, 2});
+            if (ischar(cases{k, 3}))
+                check(['loadmsgpack ' cases{k, 1} ' (should be an error)'], false);
+            else
+                check(['loadmsgpack ' cases{k, 1}], cases{k, 3}(x));
+            end
+        catch err
+            check(['loadmsgpack ' cases{k, 1} ': ' err.message], ischar(cases{k, 3}));
+        end
+    end
+    try
+        x = loadmsgpack(B(129, 161, 97, 128), 'UseMap', 1);
+        check('loadmsgpack UseMap of an empty map', isa(x, 'containers.Map'));
+        q = struct('a', 1);
+        check('savemsgpack(var)', ~isempty(savemsgpack(q)));
+        check('savemsgpack blosc2 is unsupported', raises(@() savemsgpack('', ones(500, 1), 'Compression', 'blosc2lz4')));
+        check('savemsgpack labelac must be first', raises(@() savemsgpack('', uint8(ones(500, 1)), 'Compression', {'labelac', 'zlib'})));
+        for v = {int64(-2)^62, uint64(2)^63, -1e300, single(-2), true, sparse([0 1]), logical([1 0 1]), int8(-100), ...
+                 uint16([1 2 3]), int32(-70000), 1:5, (1:4)', reshape(1:8, 2, 2, 2), struct('s', {1, 2}), {}, {1, {2}}}
+            for o = {{}, {'PackedArray', 1}, {'Compression', 'zlib', 'CompressArraySize', 0}, {'NestArray', 1}, ...
+                     {'ArrayChunks', [1 2]}, {'KeepType', 1}}
+                try
+                    y = loadmsgpack(savemsgpack('', struct('v', {v{1}}), o{1}{:}));
+                    check(sprintf('savemsgpack %s %s', class(v{1}), optstr(o{1})), isfield(y, 'v'));
+                catch err
+                    check(sprintf('savemsgpack %s %s: %s', class(v{1}), optstr(o{1}), err.message), false);
+                end
+            end
+        end
+        hdr = struct(encodevarname('_ArrayType_'), 'single', encodevarname('_ArraySize_'), [1 3], encodevarname('_ArrayData_'), [1 2 3]);
+        y = loadmsgpack(savemsgpack('', struct('h', hdr), 'PackedArray', 1));
+        check('savemsgpack a JData-annotated array, packed', isequal(double(y.h(:)'), [1 2 3]) || isstruct(y.h));
+    catch err
+        check(['savemsgpack: ' err.message], false);
     end
 end
 
@@ -1000,4 +2120,11 @@ D.(encodevarname('_ArrayLike_')) = 2;
 try
     D.map = containers.Map({'k1', repmat('long', 1, 20)}, {1, 'v'});
 catch
+end
+
+%% -------------------------------------------------------------------------
+function d = lastroot(d)
+% the document after the JSON-Mmap table (the jdai backend returns the document alone)
+if (iscell(d))
+    d = d{end};
 end

@@ -135,14 +135,15 @@ if (~strcmp(backend, 'm') && exist('jdai_mex', 'file') == 3 && ...
     end
 end
 
-if (length(fname) < 4096 && exist(fname, 'file') && ~exist(fname, 'dir'))
+if (length(fname) < 4096 && exist(fname, 'file') && ~exist(fname, 'dir') && ...
+    isempty(regexpi(fname, '^\s*(http|https|ftp|file)://', 'once')))  % (MATLAB's exist takes file:// too)
     fid = fopen(fname, 'rb');
     inputstr = fread(fid, jsonopt('MaxBuffer', inf, opt), 'uint8=>char')';
     fclose(fid);
 elseif (all(fname < 128) && ~isempty(regexpi(fname, '^\s*(http|https|ftp|file)://')))
-    if (exist('webread'))
+    try  % (Octave's weboptions has no 'binary' ContentType)
         inputstr = char(webread(fname, weboptions('ContentType', 'binary')))';
-    else
+    catch
         inputstr = urlread(fname);
     end
 else

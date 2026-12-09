@@ -1033,7 +1033,7 @@ txt = [outcell{1:idx - 1}];
 
 %% -------------------------------------------------------------------------
 function txt = mat2json(name, item, level, opt)
-if (~isnumeric(item) && ~islogical(item) && ~ischar(item))
+if (~isnumeric(item) && ~islogical(item) && ~ischar(item) && ~isa(item, 'timeseries'))  % (handled below)
     error('input is not an array');
 end
 ws = opt.ws_;

@@ -791,9 +791,15 @@ while pos <= inputlen
                     end
                     % \uXXXX (a surrogate pair \uD8xx\uDCxx as one character), decoded here: left as
                     % text it could not be told from an escaped backslash followed by "u..."
+                    if ~all(isstrprop(inputstr(pos + 1:pos + 4), 'xdigit'))
+                        str = [str '\u'];  % not \uXXXX: kept as text, as the fast parser keeps it
+                        pos = pos + 1;
+                        continue
+                    end
                     cp = hex2dec(inputstr(pos + 1:pos + 4));
                     pos = pos + 5;
-                    if cp >= 55296 && cp < 56320 && pos + 5 <= inputlen && inputstr(pos) == '\' && inputstr(pos + 1) == 'u'
+                    if cp >= 55296 && cp < 56320 && pos + 5 <= inputlen && inputstr(pos) == '\' && inputstr(pos + 1) == 'u' && ...
+                       all(isstrprop(inputstr(pos + 2:pos + 5), 'xdigit'))
                         lo = hex2dec(inputstr(pos + 2:pos + 5));
                         if lo >= 56320 && lo < 57344
                             cp = 65536 + (cp - 55296) * 1024 + (lo - 56320);

@@ -352,38 +352,6 @@ end
 checksum = uint32(bitor(bitshift(b, 16), a));
 
 % --------------------------------------------------------------------------
-function crc = crc32(data)
-% Compute CRC-32 checksum
-
-data = uint8(data(:))';
-crc = uint32(4294967295);  % 0xFFFFFFFF
-
-% CRC-32 polynomial table
-persistent crc_table
-if (isempty(crc_table))
-    crc_table = zeros(1, 256, 'uint32');
-    poly = uint32(3988292384);  % 0xEDB88320
-    for i = 0:255
-        c = uint32(i);
-        for j = 1:8
-            if (bitand(c, 1))
-                c = bitxor(bitshift(c, -1), poly);
-            else
-                c = bitshift(c, -1);
-            end
-        end
-        crc_table(i + 1) = c;
-    end
-end
-
-for i = 1:length(data)
-    idx = bitand(bitxor(crc, uint32(data(i))), 255) + 1;
-    crc = bitxor(bitshift(crc, -8), crc_table(idx));
-end
-
-crc = bitxor(crc, uint32(4294967295));  % final XOR
-
-% --------------------------------------------------------------------------
 function zipdata = wrap_deflate_in_zip(deflate_data, orig_data, crc32val)
 % Wrap raw DEFLATE data in a minimal ZIP archive
 

@@ -373,6 +373,15 @@ classdef jdict < handle
                         tempobj.currentpath__ = trackpath;
                         val = tempobj;
                     end
+                elseif (strcmp(idx.type, '()') && iscell(idx.subs) && ~isempty(idx.subs) && isnumeric(idx.subs{1}))
+                    % jd.a.b(2): an index into the value, as jd.a.b.v(2) (it was taken as a key: an error)
+                    if (isa(val, 'jdict'))
+                        val = val.data;
+                    end
+                    val = subsref(val, idx);
+                    if (numel(idx.subs) == 1 && isscalar(idx.subs{1}))
+                        trackpath = [trackpath '[' num2str(idx.subs{1} - 1) ']'];
+                    end
                 elseif ((strcmp(idx.type, '.') && ischar(idx.subs)) || (iscell(idx.subs) && ~isempty(idx.subs{1})))
                     onekey = idx.subs;
                     if (iscell(onekey))
@@ -1603,7 +1612,7 @@ function dispdata_(data, indent, maxdepth, maxlen, hlfun, ulfun)
         if maxdepth > 0 && numel(data) <= maxlen
             for i = 1:numel(data)
                 fprintf('%s  {%d}: ', sp, i);
-                dispdata_(data{i}, indent + 6, maxdepth - 1, maxlen, hl, ul);
+                dispdata_(data{i}, indent + 6, maxdepth - 1, maxlen, hlfun, ulfun);  % (hl/ul: undefined here)
             end
         end
     elseif isstruct(data)
@@ -1615,7 +1624,7 @@ function dispdata_(data, indent, maxdepth, maxlen, hlfun, ulfun)
                 dispdata_(data.(fn{i}), indent + 4, maxdepth - 1, maxlen, hlfun, ulfun);
             end
             if length(fn) > maxlen
-                fprintf('%s  ... (+%d fields)\n', sp, length(fn) - maxlen, hlfun, ulfun);
+                fprintf('%s  ... (+%d fields)\n', sp, length(fn) - maxlen);
             end
         end
     elseif isa(data, 'containers.Map') || isa(data, 'dictionary')
