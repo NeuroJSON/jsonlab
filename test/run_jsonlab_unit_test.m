@@ -725,7 +725,7 @@ if (ismember('neuroj', tests) && ~ispc)  % file:///C:/... URLs are not handled
         setenv('JSONLAB_TEST_EXPORT', '');
         % a search by fields (search.cgi): a mock urlread answers it
         writetext(fullfile(mock, 'urlread.m'), sprintf(['function txt = urlread(url, varargin)\n' ...
-            'if (strncmp(url, ''file://'', 7))\n    txt = fileread(url(8:end));\nelse\n    txt = ''[{"dbname":"db1"}]'';\nend\n']));
+                                                        'if (strncmp(url, ''file://'', 7))\n    txt = fileread(url(8:end));\nelse\n    txt = ''[{"dbname":"db1"}]'';\nend\n']));
         rehash;
         res = neuroj('find', struct('keyword', 'brain', 'limit', '5'), '', '', 'server', serverurl);
         check('find by search fields', ~isempty(res));
@@ -1694,6 +1694,20 @@ if (ismember('bjdata', tests))
             check(['loadbj ' cases{k, 1} ': ' err.message], ischar(cases{k, 3}));
         end
     end
+    % the same inputs through the general parser (UseMap, an mmap output): a value or an error
+    for k = 1:size(cases, 1)
+        for mode = 1:2
+            try
+                if (mode == 1)
+                    loadbj(cases{k, 2}, 'UseMap', 1, 'Backend', 'm');
+                else
+                    [~, mm] = loadbj(cases{k, 2}, 'Backend', 'm');
+                end
+            catch
+            end
+        end
+    end
+    check('loadbj general parser on the hand-built inputs', true);
     % SoA: string columns with a dictionary, empty and offset strings
     S = struct('id', {1, 2, 3, 4}, 'tag', {'red', 'blue', 'red', 'red'}, 'note', {'a', '', 'ccc', 'dd'}, 'f', {true, false, true, true});
     for fmt = {'col', 'row'}
@@ -2060,7 +2074,20 @@ end
 if (ismember('fuzz', tests))
     banner('parsers on mutated documents');
     D = rmfield(richdata(), 'big');
+    S = struct('soa', struct('a', {1, 2, 3}, 's', {'x', 'yy', 'z'}), 'u8', uint8(1:50), 'nd', reshape(1:24, 2, 3, 4), ...
+               'cx', [1 + 2i, 3], 'sp', sparse([1 0; 0 2]), 'esc', sprintf('a\tb"c\\d'), 'm', magic(4));
+    yml = sprintf(['a: &A {x: 1, y: [1, 2]}\nb: *A\nc:\n  <<: *A\n  z: "q\\tr"\nd: |\n  line1\n  line2\n' ...
+                   'e: >-\n  f1\n  f2\nf:\n  - - 1\n    - 2\n  - k: v\n    l: [a, b]\ng: ''it''''s''\nh: !!str 12\n']);
     docs = {'json', savejson('', D, 'compact', 1), @(x) loadjson(x, 'Backend', 'm'); ...
+            'json, UseMap', savejson('', S, 'compact', 1), @(x) loadjson(x, 'Backend', 'm', 'UseMap', 1); ...
+            'json, SimplifyCell 0', savejson('', S), @(x) loadjson(x, 'Backend', 'm', 'SimplifyCell', 0); ...
+            'json, FastArrayParser 0', savejson('', S, 'compact', 1), @(x) loadjson(x, 'Backend', 'm', 'FastArrayParser', 0); ...
+            'json, compressed', savejson('', S, 'Compression', 'zlib', 'CompressArraySize', 0), @(x) loadjson(x, 'Backend', 'm'); ...
+            'bjdata, SoA', char(savebj('', S, 'SoAThreshold', 0)), @(x) loadbj(x, 'Backend', 'm'); ...
+            'bjdata, big-endian', char(savebj('', S, 'Endian', 'B')), @(x) loadbj(x, 'Backend', 'm', 'Endian', 'B'); ...
+            'bjdata, compressed', char(savebj('', S, 'Compression', 'zlib', 'CompressArraySize', 0)), @(x) loadbj(x, 'Backend', 'm'); ...
+            'yaml, features', yml, @(x) loadyaml(x, 'Backend', 'm'); ...
+            'yaml2json, features', yml, @(x) yaml2json(x); ...
             'json-indented', savejson('', D), @(x) loadjson(x, 'Backend', 'm'); ...
             'yaml', saveyaml('', D), @(x) loadyaml(x, 'Backend', 'm'); ...
             'yaml2json', saveyaml('', D), @(x) yaml2json(x); ...
@@ -2073,6 +2100,9 @@ if (ismember('fuzz', tests))
         rand('seed', 20261209);
     end
     nmut = 300;
+    % (ZMat can hang on a damaged zlib stream: the fuzz uses the other zlib backends)
+    assignin('base', 'NO_ZMAT', 1);
+    oldwarn = warning('off', 'all');
     for d = 1:size(docs, 1)
         base = docs{d, 2};
         nvalue = 0;
@@ -2105,6 +2135,24 @@ if (ismember('fuzz', tests))
         check(sprintf('%s: %d mutated documents parsed or rejected (%d values, %d errors, %.1fs)', ...
                       docs{d, 1}, nmut, nvalue, nerror, toc(t0)), nvalue + nerror == nmut);
     end
+    % random nested data through every saver and its loader (a value back, or a clean error)
+    savers = {@savejson, @loadjson; @savebj, @loadbj; @saveyaml, @loadyaml; @savemsgpack, @loadmsgpack};
+    nok = 0;
+    ntry = 0;
+    for k = 1:120
+        v = randomvalue(4);
+        for sv = 1:size(savers, 1)
+            ntry = ntry + 1;
+            try
+                savers{sv, 2}(savers{sv, 1}('', struct('v', {v})));
+                nok = nok + 1;
+            catch
+            end
+        end
+    end
+    check(sprintf('random values through every saver: %d of %d round trips', nok, ntry), nok > 0.9 * ntry);
+    warning(oldwarn);
+    evalin('base', 'clear NO_ZMAT');
 end
 
 %%
@@ -2298,4 +2346,37 @@ function d = lastroot(d)
 % the document after the JSON-Mmap table (the jdai backend returns the document alone)
 if (iscell(d))
     d = d{end};
+end
+
+%% -------------------------------------------------------------------------
+function v = randomvalue(depth)
+% a random value: a number array, a string, a logical, or (above depth 0) a struct or a cell
+kinds = {'num', 'int', 'str', 'bool', 'empty', 'cplx'};
+if (depth > 0)
+    kinds = [kinds, {'struct', 'cell', 'struct', 'cell'}];
+end
+switch kinds{ceil(rand * numel(kinds))}
+    case 'num'
+        v = rand(ceil(rand * 3), ceil(rand * 4)) * 100;
+    case 'int'
+        types = {'int8', 'uint8', 'int16', 'uint16', 'int32', 'uint32'};
+        v = cast(floor(rand(1, ceil(rand * 5)) * 100), types{ceil(rand * numel(types))});
+    case 'str'
+        v = char(97 + floor(rand(1, ceil(rand * 12)) * 26));
+    case 'bool'
+        v = rand(1, ceil(rand * 3)) > 0.5;
+    case 'empty'
+        v = [];
+    case 'cplx'
+        v = complex(rand(1, 2), rand(1, 2));
+    case 'struct'
+        v = struct();
+        for i = 1:ceil(rand * 4)
+            v.(sprintf('f%d', i)) = randomvalue(depth - 1);
+        end
+    case 'cell'
+        v = cell(1, ceil(rand * 4));
+        for i = 1:numel(v)
+            v{i} = randomvalue(depth - 1);
+        end
 end
