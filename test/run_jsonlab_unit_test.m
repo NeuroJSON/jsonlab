@@ -2058,11 +2058,13 @@ if (ismember('json', tests))
     end
     d = loadjson('[1.5, 9007199254740993]');
     check('a float next to a big integer', numel(d) == 2);
-    try
-        d = loadjson('{"a":[1,2,3]}', 'ShowProgress', 1);
-        check('ShowProgress', isequal(d.a, [1 2 3]));
-    catch err
-        fprintf('  (skipped ShowProgress: %s)\n', err.message);
+    if (~isoctavemesh || isguirunning)  % (a waitbar in octave-cli makes Octave crash at exit)
+        try
+            d = loadjson('{"a":[1,2,3]}', 'ShowProgress', 1);
+            check('ShowProgress', isequal(d.a, [1 2 3]));
+        catch err
+            fprintf('  (skipped ShowProgress: %s)\n', err.message);
+        end
     end
     close all force;
 end
