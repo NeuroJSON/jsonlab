@@ -4773,6 +4773,56 @@ if (ismember('jdata4', tests))
     test_jsonlab('float32 alias compressed yields single', @savejson, isa(f32_zip_dec, 'single'), '[true]', 'compact', 1);
     test_jsonlab('float32 alias compressed value', @savejson, isequaln(f32_zip_dec, single([10, 20, 30])), '[true]', 'compact', 1);
 
+    % the byte alias (8-bit bytes) reads as uint8: plain, compressed and shaped
+    b_dec = loadjson('{"b":{"_ArrayType_":"byte","_ArraySize_":[1,3],"_ArrayData_":[97,98,99]}}');
+    test_jsonlab('byte alias yields uint8', @savejson, isa(b_dec.b, 'uint8') && isequal(b_dec.b, uint8([97, 98, 99])), '[true]', 'compact', 1);
+    b_zip = struct('x0x5F_ArrayType_', 'byte', 'x0x5F_ArraySize_', [1, 3], ...
+                   'x0x5F_ArrayZipType_', 'zlib', 'x0x5F_ArrayZipSize_', [1, 3], ...
+                   'x0x5F_ArrayZipData_', zlibencode(uint8([1, 2, 255])));
+    b_zip_dec = jdatadecode(b_zip);
+    test_jsonlab('byte alias compressed', @savejson, isa(b_zip_dec, 'uint8') && isequal(b_zip_dec, uint8([1, 2, 255])), '[true]', 'compact', 1);
+    b_shape = loadjson('{"_ArrayType_":"byte","_ArraySize_":[2,3],"_ArrayShape_":"zero"}');
+    test_jsonlab('byte alias shaped', @savejson, isa(b_shape, 'uint8') && isequal(b_shape, zeros(2, 3, 'uint8')), '[true]', 'compact', 1);
+
+    %% --- char: 8-bit, the UTF-8 bytes of the text (a, e-acute, b, an emoji: 8 bytes) ---
+    u8 = [97 195 169 98 240 159 152 128];
+    if (exist('OCTAVE_VERSION', 'builtin'))
+        utf8str = @(b) char(b);
+    else
+        utf8str = @(b) native2unicode(uint8(b), 'UTF-8');
+    end
+    aeb = utf8str(u8);
+    c_dec = loadjson('{"c":{"_ArrayType_":"char","_ArraySize_":[1,8],"_ArrayData_":[97,195,169,98,240,159,152,128]}}');
+    test_jsonlab('char data are UTF-8 bytes', @savejson, isequal(c_dec.c, aeb), '[true]', 'compact', 1);
+    c_dec = loadjson(['{"c":{"_ArrayType_":"char","_ArraySize_":[1,8],"_ArrayZipSize_":[1,8],"_ArrayZipType_":"zlib",', ...
+                      '"_ArrayZipData_":"eJxLPLwy6cP8GQ0AFZIE1w=="}}']);
+    test_jsonlab('char data compressed', @savejson, isequal(c_dec.c, aeb), '[true]', 'compact', 1);
+    % as jsonlab in MATLAB wrote them before: one byte (saturated) or one number per UTF-16 unit
+    c_dec = loadjson(['{"c":{"_ArrayType_":"char","_ArraySize_":[1,5],"_ArrayZipSize_":[1,5],"_ArrayZipType_":"zlib",', ...
+                      '"_ArrayZipData_":"eJwBBQD6/2HpYv//CbEDqw=="}}']);
+    test_jsonlab('char data, earlier MATLAB bytes', @savejson, isequal(c_dec.c, utf8str([97 195 169 98 195 191 195 191])), '[true]', 'compact', 1);
+    c_dec = loadjson('{"c":{"_ArrayType_":"char","_ArraySize_":[1,5],"_ArrayData_":[97,233,98,55357,56832]}}');
+    test_jsonlab('char data, UTF-16 units', @savejson, isequal(c_dec.c, aeb), '[true]', 'compact', 1);
+    c_dec = loadjson('{"c":{"_ArrayType_":"char","_ArraySize_":[1,3],"_ArrayData_":[55357,120,1114112]}}');
+    test_jsonlab('char data, no code point', @savejson, isequal(c_dec.c, utf8str([239 191 189 120 239 191 189])), '[true]', 'compact', 1);
+    % written as UTF-8 bytes (_ArraySize_ counts them) and read back, in JSON and BJData
+    zs = {'Compression', 'zlib', 'CompressStringSize', 0};
+    j = savejson('', struct('s', aeb), 'compact', 1, zs{:});
+    test_jsonlab('compressed string: UTF-8 size', @savejson, ~isempty(strfind(j, '"_ArraySize_":[1,8]')), '[true]', 'compact', 1);
+    r = loadjson(j);
+    test_jsonlab('compressed string round trip', @savejson, isequal(r.s, aeb), '[true]', 'compact', 1);
+    r = loadbj(savebj('', struct('s', aeb), zs{:}));
+    test_jsonlab('compressed string round trip, BJData', @savejson, isequal(r.s, aeb), '[true]', 'compact', 1);
+    m = [utf8str([195 169 97]); utf8str([97 195 169])];  % rows of the same length in both engines
+    r = loadjson(savejson('', struct('m', m), zs{:}));
+    test_jsonlab('compressed char matrix round trip', @savejson, isequal(r.m, m), '[true]', 'compact', 1);
+    if (~exist('OCTAVE_VERSION', 'builtin'))
+        % (MATLAB) rows of one length in characters, not in UTF-8 bytes: written as strings
+        m = [utf8str([195 169 195 169]); 'xy'];
+        r = loadjson(savejson('', struct('m', m), zs{:}));
+        test_jsonlab('compressed char matrix, rows of other byte lengths', @savejson, isequal(r.m(:), cellstr(m)), '[true]', 'compact', 1);
+    end
+
     %% --- _EnumKey_ / _EnumValue_ / _EnumOrdered_ ---
     if (exist('categorical') ~= 0)
         % unordered categorical encode

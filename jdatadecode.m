@@ -10,7 +10,7 @@ function [newdata, opt] = jdatadecode(data, varargin)
 % select keywords from Draft 4 (Apr. 2026): _ArrayShape_ types range/identity/zero/
 % circulant/hankel, _ArrayFillValue_, _ArrayCoords_, _ArrayUnits_, _TableIndex_,
 % _TableSortOrder_, _DataSchema_, _EnumKey_/_EnumValue_/_EnumOrdered_,
-% _ArrayChunks_, and ArrayType aliases float16/32/64.
+% _ArrayChunks_, and ArrayType aliases float16/32/64 and byte.
 % see http://github.com/NeuroJSON/jdata for details
 %
 % authors:Qianqian Fang (q.fang <at> neu.edu)
@@ -332,6 +332,8 @@ if (isfield(data, N_ArrayType) && (isfield(data, N_ArrayData) || (isfield(data, 
                         arraytype = 'single';
                     case 'float64'
                         arraytype = 'double';
+                    case 'byte'
+                        arraytype = 'uint8';  % the byte alias: 8-bit bytes, read as uint8
                 end
                 % _ArrayShuffle_: the bytes of each payload (each chunk) were
                 % regrouped by byte position before compressing; put back
@@ -514,7 +516,7 @@ if (isfield(data, N_ArrayType) && (isfield(data, N_ArrayData) || (isfield(data, 
                     ndata = swapbytes(ndata);
                 end
                 if (chartype == 1)
-                    ndata = char(ndata);
+                    ndata = double(ndata);  % the bytes: text once shaped (chartext_)
                 elseif (chartype == 2)
                     ndata = logical(ndata);
                 end
@@ -539,9 +541,13 @@ if (isfield(data, N_ArrayType) && (isfield(data, N_ArrayData) || (isfield(data, 
                     arrtype = 'single';
                 case 'float64'
                     arrtype = 'double';
+                case 'byte'
+                    arrtype = 'uint8';  % the byte alias: 8-bit bytes, read as uint8
             end
             if (strcmp(arrtype, 'logical') && isfield(data, N_ArrayIsSparse) && flag_(data(j).(N_ArrayIsSparse)))
                 ndata = double(data(j).(N_ArrayData));  % (the indices too: cast to logical, all were 1)
+            elseif (strcmp(arrtype, 'char'))
+                ndata = double(data(j).(N_ArrayData));  % the bytes: text once shaped (chartext_)
             else
                 ndata = cast(data(j).(N_ArrayData), arrtype);
             end
@@ -673,6 +679,8 @@ if (isfield(data, N_ArrayType) && (isfield(data, N_ArrayData) || (isfield(data, 
                     arraytypestr = 'single';
                 case 'float64'
                     arraytypestr = 'double';
+                case 'byte'
+                    arraytypestr = 'uint8';  % the byte alias: 8-bit bytes, read as uint8
             end
             if (strcmpi(shapeid{1}, 'diag'))
                 ndata = spdiags(arraydata(:), 0, arraysize(1), arraysize(2));
@@ -818,6 +826,9 @@ if (isfield(data, N_ArrayType) && (isfield(data, N_ArrayData) || (isfield(data, 
             if (isfloat(ndata))
                 ndata(ndata == fillval) = NaN;
             end
+        end
+        if (isnumeric(ndata) && ~issparse(ndata) && isfield(data, N_ArrayType) && strcmp(char(data(j).(N_ArrayType)), 'char'))
+            ndata = chartext_(ndata);
         end
         newdata{j} = ndata;
     end
@@ -1489,4 +1500,106 @@ end
 if (~ischar(s))
     s = '';
 end
+end
+
+%% -------------------------------------------------------------------------
+function txt = chartext_(v)
+% The text of char data. The JData spec's char is 8-bit, the UTF-8 bytes of
+% the text: a row of bytes forming valid UTF-8 is that text. Any other row
+% (earlier jsonlab in MATLAB wrote one byte, or one number, per UTF-16 code
+% unit) is read as one code point per element. A matrix is read row by row:
+% a char matrix when the rows' lengths agree, else a cell column of strings
+if (isempty(v) || ndims(v) > 2)
+    txt = char(v);
+    return
+end
+isoct = isoctavemesh;
+rows = cell(size(v, 1), 1);
+for i = 1:size(v, 1)
+    rows{i} = utf8text_(double(v(i, :)), isoct);
+end
+len = cellfun('length', rows);
+if (numel(rows) == 1)
+    txt = rows{1};
+elseif (all(len == len(1)))
+    txt = vertcat(rows{:});
+else
+    txt = rows;
+end
+
+end
+
+%% -------------------------------------------------------------------------
+function txt = utf8text_(b, isoct)
+% a row of char data as text (see chartext_)
+if (all(b >= 0 & b < 128 & b == fix(b)))
+    txt = char(b);
+    return
+end
+if (~(all(b >= 0 & b <= 255 & b == fix(b)) && isutf8_(b)))
+    b = cp2utf8_(b);
+end
+if (isoct)
+    txt = char(b);  % Octave's chars are the UTF-8 bytes
+else
+    txt = native2unicode(uint8(b), 'UTF-8');
+end
+
+end
+
+%% -------------------------------------------------------------------------
+function ok = isutf8_(b)
+% whether bytes are valid UTF-8 (RFC 3629: no overlong forms, surrogates or
+% code points past U+10FFFF)
+ok = false;
+n = numel(b);
+k = 1;
+while (k <= n)
+    c = b(k);
+    if (c < 128)
+        k = k + 1;
+        continue
+    end
+    lo = 128;
+    hi = 191;
+    if (c >= 194 && c <= 223)
+        m = 1;
+    elseif (c >= 224 && c <= 239)
+        m = 2;
+        lo = 128 + 32 * (c == 224);
+        hi = 191 - 32 * (c == 237);
+    elseif (c >= 240 && c <= 244)
+        m = 3;
+        lo = 128 + 16 * (c == 240);
+        hi = 191 - 48 * (c == 244);
+    else
+        return
+    end
+    if (k + m > n || b(k + 1) < lo || b(k + 1) > hi || any(b(k + 2:k + m) < 128 | b(k + 2:k + m) > 191))
+        return
+    end
+    k = k + m + 1;
+end
+ok = true;
+
+end
+
+%% -------------------------------------------------------------------------
+function b = cp2utf8_(v)
+% UTF-8 bytes of code points (Latin-1 bytes and UTF-16 units): surrogate pairs
+% joined; an unpaired surrogate or a value that is no code point is U+FFFD
+v = double(v(:)');
+pair = find(v(1:end - 1) >= 55296 & v(1:end - 1) <= 56319 & v(2:end) >= 56320 & v(2:end) <= 57343);
+v(pair) = 65536 + (v(pair) - 55296) * 1024 + (v(pair + 1) - 56320);
+v(pair + 1) = [];
+v(v < 0 | v > 1114111 | v ~= fix(v) | (v >= 55296 & v <= 57343)) = 65533;
+len = 1 + (v >= 128) + (v >= 2048) + (v >= 65536);
+B = zeros(4, numel(v));
+B(1, :) = v .* (len == 1) + (192 + floor(v / 64)) .* (len == 2) + (224 + floor(v / 4096)) .* (len == 3) + ...
+          (240 + floor(v / 262144)) .* (len == 4);
+B(2, :) = 128 + mod(floor(v ./ 64.^(len - 2)), 64);
+B(3, :) = 128 + mod(floor(v ./ 64.^(len - 3)), 64);
+B(4, :) = 128 + mod(v, 64);
+B(len < (1:4)') = -1;
+b = B(B >= 0)';
 end

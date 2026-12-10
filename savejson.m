@@ -408,9 +408,13 @@ if (iscell(item))
 elseif (isstruct(item))
     txt = struct2json(name, item, level, opt);
 elseif (ischar(item))
+    bytes = [];
     if (~isempty(opt.compression) && numel(item) >= opt.compressstringsize)
+        bytes = utf8char_(item, opt.isoctave);  % the UTF-8 bytes ([] if rows differ in length)
+    end
+    if (ischar(bytes))
         opt.compressarraysize = 0;  % compressed whatever its length: plain, a char array is numbers
-        txt = mat2json(name, item, level, opt);
+        txt = mat2json(name, bytes, level, opt);
     else
         txt = str2json(name, item, level, opt);
     end
@@ -1505,3 +1509,25 @@ end
 keep = true(1, len);
 keep(validpos) = false;
 newstr = char(bytes(keep));
+
+%% -------------------------------------------------------------------------
+function out = utf8char_(item, isoctave)
+% The char data of a compressed string, as the JData spec has char: 8-bit,
+% the UTF-8 bytes of the text. Octave's chars are those bytes already; in
+% MATLAB each row's UTF-16 text becomes its UTF-8 bytes (codes 0-255, so
+% nothing is cut to a byte). [] when the rows' byte lengths differ (then
+% written as strings)
+out = item;
+if (isoctave || isempty(item) || ndims(item) > 2 || all(item(:) < 128))
+    return
+end
+rows = cell(size(item, 1), 1);
+for i = 1:size(item, 1)
+    rows{i} = unicode2native(item(i, :), 'UTF-8');
+end
+len = cellfun('length', rows);
+if (any(len ~= len(1)))
+    out = [];
+    return
+end
+out = char(vertcat(rows{:}));
