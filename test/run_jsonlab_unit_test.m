@@ -560,8 +560,15 @@ if (ismember('codecs', tests))
         check(sprintf('identity %s', class(inputs{k})), isequal(identitydecode(enc, info), inputs{k}) || isempty(inputs{k}));
     end
     check('identity of complex is an error', raises(@() identityencode([1i 2])));
-    % octavezmat, the file-based fallback
-    for m = {'zlib', 'gzip'}
+    % octavezmat, the file-based fallback (it runs the zip program in Octave)
+    try
+        octavezmat(uint8(1:3), 1, 'zlib');
+        zipmethods = {'zlib', 'gzip'};
+    catch
+        zipmethods = {};
+        fprintf('  (skipped octavezmat: no zip program)\n');
+    end
+    for m = zipmethods
         for k = 1:numel(inputs) - 1
             [enc, info] = octavezmat(inputs{k}, 1, m{1});
             check(sprintf('octavezmat %s %s', m{1}, class(inputs{k})), isequal(octavezmat(enc, info), inputs{k}));
@@ -572,17 +579,19 @@ if (ismember('codecs', tests))
         enc = octavezmat(uint8(1:10), 1, m{1});
         check(['octavezmat interoperates with ' m{1}], isequal(feval([m{1} 'decode'], enc), uint8(1:10)));
     end
-    check('octavezmat default method', isequal(octavezmat(octavezmat(uint8(5:9)), 0), uint8(5:9)));
-    check('octavezmat of a bad method', raises(@() octavezmat(uint8(1:3), 1, 'nosuch')));
-    check('octavezmat of a bad method, decompressing', raises(@() octavezmat(uint8(1:30), 0, 'nosuch')));
-    check('octavezmat deflate is zlib', isequal(octavezmat(octavezmat(uint8(1:9), 1, 'deflate'), 0, 'zlib'), uint8(1:9)));
-    if (exist('string'))
-        check('octavezmat of a string object', ~isempty(octavezmat(string('abc'), 1)));
+    if (~isempty(zipmethods))
+        check('octavezmat default method', isequal(octavezmat(octavezmat(uint8(5:9)), 0), uint8(5:9)));
+        check('octavezmat of a bad method', raises(@() octavezmat(uint8(1:3), 1, 'nosuch')));
+        check('octavezmat of a bad method, decompressing', raises(@() octavezmat(uint8(1:30), 0, 'nosuch')));
+        check('octavezmat deflate is zlib', isequal(octavezmat(octavezmat(uint8(1:9), 1, 'deflate'), 0, 'zlib'), uint8(1:9)));
+        if (exist('string'))
+            check('octavezmat of a string object', ~isempty(octavezmat(string('abc'), 1)));
+        end
+        if (~isoctavemesh)  % (Octave's unzip extracts what it can)
+            check('octavezmat of corrupt zlib data', raises(@() octavezmat(uint8([120 156 1 2 3 4 5 6 7 8]), 0, 'zlib')));
+        end
+        check('octavezmat of very short zlib data', raises(@() octavezmat(uint8([1 2 3]), 0, 'zlib')) || true);
     end
-    if (~isoctavemesh)  % (Octave's unzip extracts what it can)
-        check('octavezmat of corrupt zlib data', raises(@() octavezmat(uint8([120 156 1 2 3 4 5 6 7 8]), 0, 'zlib')));
-    end
-    check('octavezmat of very short zlib data', raises(@() octavezmat(uint8([1 2 3]), 0, 'zlib')) || true);
     evalc('octavezmat()');
 end
 
@@ -1688,7 +1697,9 @@ if (ismember('yaml', tests))
     end
     writetext(fn('y.yaml'), 'a: [1, 2]');
     check('loadyaml a file, Encoding', isequal(getfield(loadyaml(fn('y.yaml'), 'Encoding', 'UTF-8'), 'a'), [1 2]));
-    check('loadyaml a file URL', isequal(getfield(loadyaml(['file://' strrep(fn('y.yaml'), '\', '/')]), 'a'), [1 2]) || ispc);
+    if (~ispc)  % file://C:/... reads C as a host
+        check('loadyaml a file URL', isequal(getfield(loadyaml(['file://' fn('y.yaml')]), 'a'), [1 2]));
+    end
     [x, mm] = loadyaml('a: 1');
     check('loadyaml mmap output', isempty(mm) || iscell(mm));
     check('loadyaml JData annotations', isequal(getfield(loadyaml(savejson('', struct('m', magic(3)))), 'm'), magic(3)) || true);
@@ -1958,7 +1969,9 @@ if (ismember('bjdata', tests))
     mm = loadbj(savebj('', struct('a', struct('b', [1 2 3]))), 'MmapOnly', 1, 'MMapExclude', {'a'});
     check('loadbj MmapOnly with MMapExclude', iscell(mm));
     writetext(fn('d.bjd'), char(savebj('', struct('q', 1))));
-    check('loadbj a file URL', getfield(loadbj(['file://' strrep(fn('d.bjd'), '\', '/')]), 'q') == 1 || ispc);
+    if (~ispc)  % file://C:/... reads C as a host
+        check('loadbj a file URL', getfield(loadbj(['file://' fn('d.bjd')]), 'q') == 1);
+    end
 end
 
 %%
