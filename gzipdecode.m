@@ -104,12 +104,18 @@ if (jdhasjava)
         jdjavawrite(inputBaos, input);
         bais = javaObject('java.io.ByteArrayInputStream', inputBaos.toByteArray());
         gzip = javaObject('java.util.zip.GZIPInputStream', bais);
-        varargout{1} = jdjavaread(gzip)';
+        varargout{1} = reshape(jdjavaread(gzip), 1, []);  % a row, as ZMat and zlibdecode
         gzip.close();
 
         if (nargin > 1 && isstruct(varargin{2}) && isfield(varargin{2}, 'type'))
             inputinfo = varargin{2};
-            varargout{1} = typecast(varargout{1}, inputinfo.type);
+            if (strcmp(inputinfo.type, 'logical'))  % (typecast takes neither)
+                varargout{1} = logical(varargout{1});
+            elseif (strcmp(inputinfo.type, 'char'))
+                varargout{1} = char(varargout{1});
+            else
+                varargout{1} = typecast(varargout{1}, inputinfo.type);
+            end
             varargout{1} = reshape(varargout{1}, inputinfo.size);
         end
         return
