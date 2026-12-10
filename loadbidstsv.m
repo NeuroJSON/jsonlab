@@ -44,7 +44,7 @@ if (~isempty(regexp(tsvfile, '\.[Gg][Zz]$', 'once')))
     [header, endpos] = regexp(fid, '([^\n\r]*)', 'once', 'tokens', 'end');
     if (~isempty(header))
         header = header{1};
-        fid = fid((endpos + 1):end);
+        fid = regexprep(fid((endpos + 1):end), '^\r?\n', '', 'once');  % (Octave 8 textscan reads a leading newline as an empty field)
     end
 else
     fid = fopen(tsvfile, 'rt');

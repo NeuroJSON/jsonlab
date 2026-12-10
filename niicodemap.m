@@ -80,11 +80,11 @@ lut.intent = lut.intent_code;
 
 % inverse look up table
 
-tul.intent_code = containers.Map(values(lut.intent_code), keys(lut.intent_code));
-tul.slice_code = containers.Map(values(lut.slice_code), keys(lut.slice_code));
-tul.datatype = containers.Map(values(lut.datatype), keys(lut.datatype));
-tul.xyzt_units = containers.Map(values(lut.xyzt_units), keys(lut.xyzt_units));
-tul.qform_code = containers.Map(values(lut.qform_code), keys(lut.qform_code));
+tul.intent_code = invmap(lut.intent_code);
+tul.slice_code = invmap(lut.slice_code);
+tul.datatype = invmap(lut.datatype);
+tul.xyzt_units = invmap(lut.xyzt_units);
+tul.qform_code = invmap(lut.qform_code);
 
 tul.sform_code = tul.qform_code;
 tul.slicetype = tul.slice_code;
@@ -99,5 +99,17 @@ end
 if (~(ischar(value) || isa(value, 'string')))
     newval = lut.(lower(name))(value);
 else
-    newval = tul.(lower(name))(value);
+    if (isempty(value))
+        newval = 0;  % '' (unknown/unset) is code 0 in every table
+    else
+        newval = tul.(lower(name))(value);
+    end
 end
+
+%% -------------------------------------------------------------------------
+function inv = invmap(m)
+% name -> code; '' is left out: Octave 8's containers.Map cannot take an empty key
+names = values(m);
+codes = keys(m);
+keep = ~cellfun(@isempty, names);
+inv = containers.Map(names(keep), codes(keep));

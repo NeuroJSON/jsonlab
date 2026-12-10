@@ -203,6 +203,18 @@ if (exist(outfile, 'file') ~= 2)
     if (exist(outdir, 'dir'))
         rmdir(outdir, 's');
     end
+    % newer MATLAB (Java-based unzip) rejects the CRC=0 entry; inflate with Java
+    if (jdhasjava)
+        try
+            buffer = javaObject('java.io.ByteArrayOutputStream');
+            zlib = javaObject('java.util.zip.InflaterOutputStream', buffer);
+            jdjavawrite(zlib, compressed);
+            zlib.close();
+            data = reshape(typecast(buffer.toByteArray(), 'uint8'), 1, []);
+            return
+        catch
+        end
+    end
     error('failed to decompress zlib data');
 end
 
