@@ -39,6 +39,7 @@ if (~isempty(regexp(tsvfile, '\.[Gg][Zz]$', 'once')))
         error('To process zipped files, you must install gzipdecode.m from the JSONLab toolbox: http://github.com/NeuroJSON/jsonlab');
     end
     fid = char(gzipdecode(tsvdata));
+    fid = fid(:).';  % a row: without ZMat, gzipdecode returns a column
     clear tsvdata;
     [header, endpos] = regexp(fid, '([^\n\r]*)', 'once', 'tokens', 'end');
     if (~isempty(header))
