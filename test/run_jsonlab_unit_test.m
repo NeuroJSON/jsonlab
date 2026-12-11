@@ -1697,9 +1697,7 @@ if (ismember('yaml', tests))
     end
     writetext(fn('y.yaml'), 'a: [1, 2]');
     check('loadyaml a file, Encoding', isequal(getfield(loadyaml(fn('y.yaml'), 'Encoding', 'UTF-8'), 'a'), [1 2]));
-    if (~ispc)  % file://C:/... reads C as a host
-        check('loadyaml a file URL', isequal(getfield(loadyaml(['file://' fn('y.yaml')]), 'a'), [1 2]));
-    end
+    check('loadyaml a file URL', isequal(getfield(loadyaml(fileurl(fn('y.yaml'))), 'a'), [1 2]));
     [x, mm] = loadyaml('a: 1');
     check('loadyaml mmap output', isempty(mm) || iscell(mm));
     check('loadyaml JData annotations', isequal(getfield(loadyaml(savejson('', struct('m', magic(3)))), 'm'), magic(3)) || true);
@@ -1969,9 +1967,9 @@ if (ismember('bjdata', tests))
     mm = loadbj(savebj('', struct('a', struct('b', [1 2 3]))), 'MmapOnly', 1, 'MMapExclude', {'a'});
     check('loadbj MmapOnly with MMapExclude', iscell(mm));
     writetext(fn('d.bjd'), char(savebj('', struct('q', 1))));
-    if (~ispc)  % file://C:/... reads C as a host
-        check('loadbj a file URL', getfield(loadbj(['file://' fn('d.bjd')]), 'q') == 1);
-    end
+    check('loadbj a file URL', getfield(loadbj(fileurl(fn('d.bjd'))), 'q') == 1);
+    savejson('', struct('u', 1), fn('u.json'));
+    check('loadjson a file URL', getfield(loadjson(fileurl(fn('u.json'))), 'u') == 1);
 end
 
 %%
@@ -2058,6 +2056,38 @@ if (ismember('json', tests))
     end
     d = loadjson('[1.5, 9007199254740993]');
     check('a float next to a big integer', numel(d) == 2);
+    % a string, number, true/false or null as the root value (RFC 8259)
+    check('a string as the root', isequal(loadjson('"abc"'), 'abc'));
+    check('a number as the root, blanks around', loadjson(sprintf(' 1.5 \n')) == 1.5);
+    check('true and null as the root', isequal(loadjson('true'), true) && isempty(loadjson('null')));
+    check('savejson of a string reads back', isequal(loadjson(savejson('', 'text')), 'text'));
+    % N-D char arrays: annotated, as the UTF-8 bytes
+    c = repmat('ab', [2 1 3]);
+    c(1, 1, 2) = 'x';
+    check('an N-D char array is annotated', ~isempty(strfind(savejson('', c, 'compact', 1), '"_ArraySize_":[2,2,3]')));
+    check('an N-D char array, JSON', isequal(loadjson(savejson('', c)), c));
+    check('an N-D char array, BJData', isequal(loadbj(savebj('', c)), c));
+    if (~isoctavemesh)  % MATLAB text is UTF-16: rows of unequal UTF-8 length cannot be one char array
+        check('an N-D char array of unequal UTF-8 rows', raises(@() savejson('', cat(3, ['ab'; 'cd'], [char(233) 'b'; 'ce']))));
+        u = repmat(char([233 20013]), [2 1 3]);  % each row: the same UTF-8 length
+        check('a non-ASCII N-D char array, JSON', isequal(loadjson(savejson('', u)), u));
+        check('a non-ASCII N-D char array, MessagePack', isequal(loadmsgpack(savemsgpack('', u)), u));
+    end
+    % the same in the other writers
+    check('an N-D char array, jdataencode', isstruct(jdataencode(c)) && isequal(jdatadecode(jdataencode(c)), c));
+    check('an N-D char array, YAML', isequal(loadyaml(saveyaml('', c)), c));
+    check('an N-D char array, MessagePack', isequal(loadmsgpack(savemsgpack('', struct('a', c))), struct('a', c)));
+    check('an N-D char array, compressed', isequal(loadjson(savejson('', c, 'Compression', 'zlib')), c));
+    check('a YAML scalar such as null is text, not a file name', isempty(loadyaml('null')) && loadyaml('2.5') == 2.5);
+    savemsgpack('', struct('u', 1), fn('u.msgpack'));
+    check('loadmsgpack a file URL', getfield(loadmsgpack(fileurl(fn('u.msgpack'))), 'u') == 1);
+    if (~isoctavemesh && ~isempty(which('dictionary')))  % (MATLAB R2022b and later)
+        dd = dictionary(["alpha", "beta"], [1, 2]);
+        check('dictionary string keys, every writer', isequal(loadjson(savejson('', dd)), struct('alpha', 1, 'beta', 2)) && ...
+              isequal(loadbj(savebj('', dd)), struct('alpha', 1, 'beta', 2)) && ...
+              isequal(loadyaml(saveyaml('', dd)), struct('alpha', 1, 'beta', 2)) && ...
+              isequal(loadmsgpack(savemsgpack('', dd)), struct('alpha', 1, 'beta', 2)));
+    end
     if (~isoctavemesh || isguirunning)  % (a waitbar in octave-cli makes Octave crash at exit)
         try
             d = loadjson('{"a":[1,2,3]}', 'ShowProgress', 1);
@@ -3479,4 +3509,12 @@ switch kinds{ceil(rand * numel(kinds))}
         for i = 1:numel(v)
             v{i} = randomvalue(depth - 1);
         end
+end
+
+%% -------------------------------------------------------------------------
+function url = fileurl(fname)
+% a file:// URL of a local file (file:///C:/... on Windows)
+url = ['file://' strrep(fname, '\', '/')];
+if (ispc)
+    url = ['file:///' strrep(fname, '\', '/')];
 end

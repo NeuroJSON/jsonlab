@@ -58,7 +58,7 @@ function run_jsonlab_test(tests)
 %
 
 if (nargin == 0)
-    tests = {'js', 'jso', 'bj', 'bjo', 'bjsoa', 'bjsoastr', 'bjsoaadv', ...
+    tests = {'js', 'jso', 'bj', 'bjo', 'bjsoa', 'bjsoastr', 'bjsoaadv', 'bjext', ...
              'jmap', 'bmap', 'jpath', 'jdict', 'bugs', 'yaml', 'yamlopt', ...
              'xarray', 'schema', 'jdictadv', 'schemaadv', 'kind', 'jdictedge', ...
              'jdata4', 'jdictcorner', 'jdreplace', 'specfix', 'msgpack', 'labelac', 'nifti', 'units'};
@@ -5669,6 +5669,11 @@ if (ismember('specfix', tests))
         v = jload(fn);
         delete(fn);
         ok = isequal(sort(fieldnames(v))', {'mmv_a', 'mmv_b'}) && isequal(v.mmv_a, mmv_a) && isequal(v.mmv_b, mmv_b);
+        if (~ok)  % (fails on MATLAB/ubuntu CI only: show what came back)
+            fprintf(1, 'jsave usemmap %s read back as:\n', ext{1});
+            disp(v);
+            fprintf(1, '%s\n', savejson('', v, 'compact', 1));
+        end
         test_jsonlab(['jsave usemmap ' ext{1} ' loads back'], @savejson, ok, '[true]', 'compact', 1);
     end
 

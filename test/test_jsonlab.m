@@ -4,7 +4,7 @@ if (~isequal(strtrim(res), expected))
     warning('Test %s: failed: expected ''%s'', obtained ''%s''', testname, expected, res);
 else
     fprintf(1, 'Testing %s: ok\n\toutput:''%s''\n', testname, strtrim(res));
-    if (regexp(res, '^[\[\{A-Za-z]'))
+    if (~isempty(res) && (any(res(1) == '[{') || isletter(res(1))))  % (regexp rejects binary text in Octave)
         handleinfo = functions(fhandle);
         loadfunname = regexprep(handleinfo.function, '^save', 'load');
         loadfun = str2func(loadfunname);
@@ -13,7 +13,9 @@ else
         else
             newres = loadfun(res, varargin{:});
         end
-        if (exist('isequaln'))
+        if (isobject(input) || isobject(newres))
+            % (Octave's isequaln recurses without end on jdict handle objects)
+        elseif (exist('isequaln'))
             try
                 if (isequaln(newres, input))
                     fprintf(1, '\t%s successfully restored the input\n', loadfunname);
