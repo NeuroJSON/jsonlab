@@ -40,6 +40,19 @@ elseif (ischar(fname) && numel(fname) >= 3 && all(double(fname(1:3)) == [239 187
     fname = fname(4:end);
 end
 
+% a file:// URL of a local file is that file (file:///C:/... on Windows)
+% (no regexp, strtrim or isspace: fname may be binary, and Octave 10's isspace corrupts memory on invalid UTF-8)
+lead = find(~ismember(double(fname(1:min(end, 64))), [9:13, 32]), 1);
+if (ischar(fname) && length(fname) < 4096 && ~isempty(lead) && strncmpi(fname(lead:end), 'file://', 7))
+    localpath = regexprep(fname(lead:end), '^file://(localhost)?', '', 'ignorecase');
+    if (~isempty(regexp(localpath, '^/[A-Za-z]:', 'once')))
+        localpath = localpath(2:end);
+    end
+    if (exist(localpath, 'file') == 2)
+        fname = localpath;
+    end
+end
+
 % the compiled backend (the jdai MEX file, from the jdai library) when it is on the path: the same result,
 % much faster; options it does not handle, and any error, fall back to the code below
 backend = lower(jsonopt('Backend', 'auto', opt));
@@ -67,7 +80,9 @@ end
 
 if (~isempty(regexp(fname, '^\s*(http|https|ftp|file)://', 'once')))
     yamlstr = urlread(fname, webopt{:});
-elseif (length(fname) < 4096 && ~any(fname == 10) && exist(fname, 'file') && ~exist(fname, 'dir'))
+elseif (length(fname) < 4096 && ~any(fname == 10) && exist(fname, 'file') && ~exist(fname, 'dir') && ...
+        ~(~isempty(regexp(fname, '^\s*(true|false|null|~|-?\d+(\.\d+)?([eE][+-]?\d+)?)\s*$', 'once')) && isempty(dir(fname))))
+    % (a YAML scalar such as null names a function on the path, not a file)
     % (a long text, or one with line breaks, is no file name: exist is slow on it)
     try
         encoding = jsonopt('Encoding', '', opt);

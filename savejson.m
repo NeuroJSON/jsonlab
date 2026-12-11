@@ -409,6 +409,14 @@ elseif (isstruct(item))
     txt = struct2json(name, item, level, opt);
 elseif (ischar(item))
     bytes = [];
+    if (ndims(item) > 2)  % an N-D char array: annotated, as its UTF-8 bytes
+        bytes = utf8char_(item, opt.isoctave);
+        if (~ischar(bytes))
+            error('the rows of an N-D char array must have the same UTF-8 length; use a cell array of strings');
+        end
+        txt = mat2json(name, bytes, level, opt);
+        return
+    end
     if (~isempty(opt.compression) && numel(item) >= opt.compressstringsize)
         bytes = utf8char_(item, opt.isoctave);  % the UTF-8 bytes ([] if rows differ in length)
     end
@@ -1517,17 +1525,21 @@ function out = utf8char_(item, isoctave)
 % MATLAB each row's UTF-16 text becomes its UTF-8 bytes (codes 0-255, so
 % nothing is cut to a byte). [] when the rows' byte lengths differ (then
 % written as strings)
+% (an N-D array: each item(i,:,k,...) is a row)
 out = item;
-if (isoctave || isempty(item) || ndims(item) > 2 || all(item(:) < 128))
+if (isoctave || isempty(item) || all(item(:) < 128))
     return
 end
-rows = cell(size(item, 1), 1);
-for i = 1:size(item, 1)
-    rows{i} = unicode2native(item(i, :), 'UTF-8');
+sz = size(item);
+order = [1, 3:numel(sz), 2];
+flat = reshape(permute(item, order), [], sz(2));
+rows = cell(size(flat, 1), 1);
+for i = 1:size(flat, 1)
+    rows{i} = unicode2native(flat(i, :), 'UTF-8');
 end
 len = cellfun('length', rows);
 if (any(len ~= len(1)))
     out = [];
     return
 end
-out = char(vertcat(rows{:}));
+out = char(ipermute(reshape(vertcat(rows{:}), [sz(1), sz(3:end), len(1)]), order));

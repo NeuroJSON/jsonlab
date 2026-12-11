@@ -166,6 +166,19 @@ function [data, mmap] = loadjson(fname, varargin)
 opt = varargin2struct(varargin{:});
 webopt = jsonopt('WebOptions', {}, opt);
 
+% a file:// URL of a local file is that file (file:///C:/... on Windows)
+% (no regexp, strtrim or isspace: fname may be binary, and Octave 10's isspace corrupts memory on invalid UTF-8)
+lead = find(~ismember(double(fname(1:min(end, 64))), [9:13, 32]), 1);
+if (ischar(fname) && length(fname) < 4096 && ~isempty(lead) && strncmpi(fname(lead:end), 'file://', 7))
+    localpath = regexprep(fname(lead:end), '^file://(localhost)?', '', 'ignorecase');
+    if (~isempty(regexp(localpath, '^/[A-Za-z]:', 'once')))
+        localpath = localpath(2:end);
+    end
+    if (exist(localpath, 'file') == 2)
+        fname = localpath;
+    end
+end
+
 % the compiled backend (the jdai MEX file, from the jdai library) when it is on the path: the same result,
 % much faster; options it does not handle, and any error, fall back to the code below
 backend = lower(jsonopt('Backend', 'auto', opt));
@@ -195,7 +208,9 @@ if (~strcmp(backend, 'm') && exist('jdai_mex', 'file') == 3 && ...
     end
 end
 
-if (~isempty(regexp(fname, '^\s*[\[\{][\s\S]*[\]\}]\s*$', 'once')) || (~isempty(fname) && all(isspace(fname))))
+if (~isempty(regexp(fname, '^\s*[\[\{][\s\S]*[\]\}]\s*$', 'once')) || (~isempty(fname) && all(isspace(fname))) || ...
+    ~isempty(regexp(fname, '^\s*"[\s\S]*"\s*$', 'once')) || ...  % a string as the root value
+    (~isempty(regexp(fname, '^\s*(true|false|null|-?\d+(\.\d+)?([eE][+-]?\d+)?)\s*$', 'once')) && isempty(dir(fname))))
     jsonstring = fname;  % JSON text (blanks only: no value), not a file name
 elseif (regexpi(fname, '^\s*(http|https|ftp|file)://'))
     if (jsonopt('Header', 0, opt))
@@ -346,6 +361,9 @@ if (~fastok)
     while pos <= inputlen
         % Inline next_char
         pos = next_nonws(pos);
+        if (pos > inputlen)  % blanks after the last root value
+            break
+        end
         cc = inputstr(pos);
 
         switch cc
@@ -375,8 +393,14 @@ if (~fastok)
                 else
                     [data{jsoncount}, pos, index_esc] = parse_array(inputstr, pos, esc, index_esc, opt);
                 end
-            otherwise
-                error_pos('Outer level structure must be an object or an array', inputstr, pos);
+            otherwise  % a string, number, true/false or null as the root (RFC 8259)
+                if needmmap
+                    mmap{end + 1} = {opt.jsonpath_, [pos, 0, mmap_before(inputstr, pos)]};
+                    [data{jsoncount}, pos, index_esc] = parse_value(inputstr, pos, esc, index_esc, opt);
+                    mmap{end}{2}(2) = mmap_length(inputstr, mmap{end}{2}(1), pos);
+                else
+                    [data{jsoncount}, pos, index_esc] = parse_value(inputstr, pos, esc, index_esc, opt);
+                end
         end
         if jsoncount >= maxobjid
             break

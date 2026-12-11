@@ -265,7 +265,7 @@ classdef jdict < handle
                 if ~isempty(kindschema)
                     obj.setschema(kindschema);
                 elseif isempty(obj.schema)
-                    error('Unknown kind "%s" and no schema defined. Use: uuid, date, time, datetime, email, uri', kindval);
+                    error('Unknown kind "%s" and no schema defined. Use: uuid, date, time, datetime, email, uri, bytes', kindval);
                 end
                 obj.setattr(char(36), 'kind', kindval);
                 if (isempty(obj.data))
@@ -1519,6 +1519,8 @@ function schema = getkindschema_(kind)
             schema = obj(struct('user', struct('type', 'string', 'minLength', 1), 'domain', struct('type', 'string', 'pattern', '^[^@\s]+\.[^@\s]+$')), {'user', 'domain'});
         case 'uri'
             schema = obj(struct('scheme', struct('type', 'string', 'pattern', '^[a-zA-Z][a-zA-Z0-9+.-]*$'), 'host', struct('type', 'string', 'minLength', 1), 'port', int(0, 65535), 'path', struct('type', 'string'), 'query', struct('type', 'string'), 'fragment', struct('type', 'string')), {'scheme', 'host'});
+        case 'bytes'  % a byte array (savebj writes it as a raw BJData extension, see exttype)
+            schema = struct('binType', 'uint8');
         otherwise
             if ismember(lower(kind), bintypes)
                 schema = struct('binType', lower(kind));

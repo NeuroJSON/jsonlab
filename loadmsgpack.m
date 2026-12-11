@@ -48,6 +48,19 @@ function data = loadmsgpack(fname, varargin)
 
 opt = varargin2struct(varargin{:});
 
+% a file:// URL of a local file is that file (file:///C:/... on Windows)
+% (no regexp, strtrim or isspace: fname may be binary, and Octave 10's isspace corrupts memory on invalid UTF-8)
+lead = find(~ismember(double(fname(1:min(end, 64))), [9:13, 32]), 1);
+if (ischar(fname) && length(fname) < 4096 && ~isempty(lead) && strncmpi(fname(lead:end), 'file://', 7))
+    localpath = regexprep(fname(lead:end), '^file://(localhost)?', '', 'ignorecase');
+    if (~isempty(regexp(localpath, '^/[A-Za-z]:', 'once')))
+        localpath = localpath(2:end);
+    end
+    if (exist(localpath, 'file') == 2)
+        fname = localpath;
+    end
+end
+
 % the compiled backend (jdai) when it is on the path: the same result, much faster; options it does
 % not handle, and any error, fall back to the code below
 backend = lower(jsonopt('Backend', 'auto', opt));

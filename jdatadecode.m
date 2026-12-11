@@ -1508,23 +1508,27 @@ function txt = chartext_(v)
 % the text: a row of bytes forming valid UTF-8 is that text. Any other row
 % (earlier jsonlab in MATLAB wrote one byte, or one number, per UTF-16 code
 % unit) is read as one code point per element. A matrix is read row by row:
-% a char matrix when the rows' lengths agree, else a cell column of strings
-if (isempty(v) || ndims(v) > 2)
+% a char matrix when the rows' lengths agree, else a cell column of strings.
+% An N-D array is read the same way, each v(i,:,k,...) as a row
+if (isempty(v))
     txt = char(v);
     return
 end
 isoct = isoctavemesh;
-rows = cell(size(v, 1), 1);
-for i = 1:size(v, 1)
-    rows{i} = utf8text_(double(v(i, :)), isoct);
+sz = size(v);
+order = [1, 3:numel(sz), 2];
+flat = reshape(permute(v, order), [], sz(2));
+rows = cell(size(flat, 1), 1);
+for i = 1:size(flat, 1)
+    rows{i} = utf8text_(double(flat(i, :)), isoct);
 end
 len = cellfun('length', rows);
 if (numel(rows) == 1)
     txt = rows{1};
 elseif (all(len == len(1)))
-    txt = vertcat(rows{:});
+    txt = ipermute(reshape(vertcat(rows{:}), [sz(1), sz(3:end), len(1)]), order);
 else
-    txt = rows;
+    txt = reshape(rows, [sz(1), 1, sz(3:end)]);
 end
 
 end

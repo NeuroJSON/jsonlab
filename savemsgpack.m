@@ -171,7 +171,7 @@ elseif (isstruct(x))
     b = mp_struct(x, o);
 elseif (iscell(x))
     b = mp_cell(x, o);
-elseif (isa(x, 'containers.Map'))
+elseif (isa(x, 'containers.Map') || isa(x, 'dictionary'))
     b = mp_map(x, o);
 elseif (isa(x, 'string'))
     b = mp_value(char(x), o);
@@ -268,8 +268,12 @@ end
 
 %% =========================================================================
 function b = mp_char(x, o)
-% a char row: a string; a char matrix: an array of its rows
-if (size(x, 1) <= 1 && ismatrix(x))
+% a char row: a string; a char matrix: an array of its rows; an N-D char array: annotated
+if (ndims(x) > 2)
+    b = mp_encoded(x, o);
+    return
+end
+if (size(x, 1) <= 1)
     b = mp_str(x, o);
     return
 end
@@ -636,14 +640,22 @@ b = [parts{1:np}];
 
 %% =========================================================================
 function b = mp_map(x, o)
-% a containers.Map: a map
+% a containers.Map or a dictionary: a map
 ks = keys(x);
 vs = values(x);
+if (~iscell(ks))                        % a dictionary's keys and values: arrays
+    ks = num2cell(ks);
+end
+if (~iscell(vs))
+    vs = num2cell(vs);
+end
 parts = cell(1, 2 * length(ks) + 1);
 parts{1} = mp_header(length(ks), 128, 222, 15);
 for k = 1:length(ks)
     key = ks{k};
-    if (~ischar(key))
+    if (isa(key, 'string'))
+        key = char(key);
+    elseif (~ischar(key))
         key = sprintf('%.17g', key);
     end
     parts{2 * k} = mp_str(key, o);

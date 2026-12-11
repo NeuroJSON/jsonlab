@@ -324,6 +324,13 @@ if (isa(item, 'timeseries'))
     end
 end
 
+if (ischar(item) && ndims(item) > 2)  % an N-D char array: its UTF-8 bytes, annotated (_ArrayType_ "char")
+    opt.nestarray = 0;                  % (nested arrays would lose the char type)
+    newitem = mat2jd(utf8nd_(item), opt);
+    newitem.(opt.N_ArrayType) = 'char';
+    return
+end
+
 % Range encoding for uniformly-spaced vectors (FormatVersion >= 4)
 if (opt.formatversion >= 4 && opt.usearrayshape && isvector(item) && isreal(item) && ...
     ~issparse(item) && numel(item) >= 3 && ~opt.nestarray && (isempty(zipmethod) || numel(item) <= minsize) && ~opt.annotatearray)
@@ -906,3 +913,24 @@ if (~isvector(d))
 end
 v = d(:).';
 
+
+%% -------------------------------------------------------------------------
+function bytes = utf8nd_(item)
+% an N-D char array's UTF-8 bytes (uint8, the same size but for dimension 2: each item(i,:,k,...)
+% is a row, as savejson writes it); its rows' UTF-8 lengths must be equal
+if (exist('OCTAVE_VERSION', 'builtin') ~= 0 || all(item(:) < 128))
+    bytes = uint8(item);                % (Octave's char is already UTF-8 bytes)
+    return
+end
+sz = size(item);
+order = [1, 3:numel(sz), 2];
+flat = reshape(permute(item, order), [], sz(2));
+rows = cell(size(flat, 1), 1);
+for i = 1:size(flat, 1)
+    rows{i} = unicode2native(flat(i, :), 'UTF-8');
+end
+len = cellfun('length', rows);
+if (any(len ~= len(1)))
+    error('the rows of an N-D char array must have the same UTF-8 length; use a cell array of strings');
+end
+bytes = ipermute(reshape(vertcat(rows{:}), [sz(1), sz(3:end), len(1)]), order);

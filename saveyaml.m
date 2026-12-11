@@ -889,6 +889,9 @@ while (~isempty(L))
     if (~all(isch | isce | isst | isnum))
         return                          % a map, a table, an object, a string array, ...
     end
+    if (any(isch) && any(cellfun('ndims', L(isch)) > 2))
+        return                          % an N-D char array
+    end
     if (any(isnum))
         v = L(isnum);
         if (any(cellfun('ndims', v) > 2) || ~all(cellfun('isreal', v)))
