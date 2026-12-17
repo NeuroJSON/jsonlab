@@ -1970,6 +1970,16 @@ if (ismember('bjdata', tests))
     check('loadbj a file URL', getfield(loadbj(fileurl(fn('d.bjd'))), 'q') == 1);
     savejson('', struct('u', 1), fn('u.json'));
     check('loadjson a file URL', getfield(loadjson(fileurl(fn('u.json'))), 'u') == 1);
+
+    % a name in the array text must never be called by the eval-based array parser (CWE-95)
+    called = @(d) any(cellfun(@(x) ischar(x) && strcmp(x, pwd), d(:)'));
+    d = loadjson('{"n":9007199254740993,"a":[1,"x'',pwd,''y"]}');
+    check('loadjson no eval of a name after a quote in a string', iscell(d.a) && ~called(d.a) && strcmp(d.a{2}, 'x'',pwd,''y'));
+    [d, mm] = loadjson('[1,"x'',pwd,''y"]');
+    check('loadjson no eval of a name after a quote (JSON-Mmap)', iscell(d) && ~called(d));
+    check('loadjson no eval of a bare name in an array', raises(@() loadjson('[1,2,pwd]')));
+    [d, mm] = loadjson('[1,2e3,-4.5E-2,"a b",true,false,"_NaN_",[1,"c"]]');
+    check('loadjson a mixed array (JSON-Mmap)', iscell(d) && numel(d) == 8 && d{2} == 2000 && strcmp(d{4}, 'a b') && isnan(d{7}));
 end
 
 %%

@@ -214,7 +214,7 @@ if (~isempty(regexp(fname, '^\s*[\[\{][\s\S]*[\]\}]\s*$', 'once')) || (~isempty(
     jsonstring = fname;  % JSON text (blanks only: no value), not a file name
 elseif (regexpi(fname, '^\s*(http|https|ftp|file)://'))
     if (jsonopt('Header', 0, opt))
-        [status, jsonstring] = system(['curl --head "' fname '"']);
+        [status, jsonstring] = system(['curl --globoff --head "' shellsafeurl_(fname) '"']);
         jsonstring = regexp(jsonstring, '\[\d+[a-z]*([^\n]+)\[\d+[a-z]*:\s*([^\r\n]*)', 'tokens');
     else
         jsonstring = urlread(fname, webopt{:});
@@ -549,7 +549,7 @@ if cc ~= ']'
                 end
             end
         end
-        if ~strdone && ~ragged && ~isempty(endpos) && isempty(regexp(arraystr, '[:\(]', 'once'))
+        if ~strdone && ~ragged && ~isempty(endpos) && isempty(regexp(arraystr, '[:\(]', 'once')) && evalsafe_(arraystr)
             arraystr = strrep(strrep(arraystr, '[', '{'), ']', '}');
             if opt.parsestringarray == 0
                 arraystr = strrep(arraystr, '"', '''');
@@ -1187,6 +1187,46 @@ for k = 1:nq / 2
         return
     end
 end
+
+%% -------------------------------------------------------------------------
+
+function url = shellsafeurl_(url)
+% a URL that cannot break out of the double quotes around it in a shell command (sh or
+% cmd.exe): every byte outside the URL characters that are inert there (" ' ` $ \ blanks
+% ...) and every % that does not start a %XX escape (cmd.exe's %VAR%) percent-encoded
+url = strtrim(url);
+if (any(double(url) > 255))
+    url = char(unicode2native(url, 'UTF-8'));
+end
+unsafe = ~ismember(url, ['A':'Z', 'a':'z', '0':'9', '-._~:/?#[]@!*+,;=%&']);
+pct = find(url == '%');
+for k = pct
+    if (k + 2 > length(url) || ~all(ismember(url(k + 1:k + 2), '0123456789ABCDEFabcdef')))
+        unsafe(k) = true;
+    end
+end
+if (any(unsafe))
+    hex = cellstr(dec2hex(double(url(unsafe)), 2));
+    url = num2cell(url);
+    url(unsafe) = strcat('%', hex);
+    url = [url{:}];
+end
+
+%% -------------------------------------------------------------------------
+
+function ok = evalsafe_(str)
+% whether an array's text (after sscanf_prep) is safe to hand to eval as a cell literal: no
+% single quote and no escaped double quote, so that every " delimits an inert string, and
+% outside the strings only numbers, true/false/NaN/Inf, brackets, commas and blanks; a bare
+% name there would be called by eval (CWE-95)
+ok = false;
+if (any(str == '''') || ~isempty(strfind(str, '\"')))
+    return
+end
+rest = regexprep(str, '"[^"]*"', '0');
+rest = regexprep(rest, '(?<![\w.])(true|false|NaN|Inf)(?![\w.])', '0');
+% (the only letter left is the exponent e/E, which must follow a digit or a decimal point)
+ok = isempty(regexp(rest, '[^\d\s,\[\]\.eE+\-]', 'once')) && isempty(regexp(rest, '(^|[^\d\.])[eE]', 'once'));
 
 %% -------------------------------------------------------------------------
 

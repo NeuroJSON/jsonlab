@@ -440,6 +440,10 @@ for i = 1:length(keys)
     key = keys{i};
     val = data.(key);
     decodedkey = decodevarname(key);
+    if (~safefilename_(decodedkey))
+        warning('neuroj:unsafename', 'skipping "%s": not a plain file or folder name', decodedkey);
+        continue
+    end
 
     % First check if value is a _DataLink_ struct (regardless of key name)
     isDataLink = isstruct(val) && ...
@@ -557,8 +561,8 @@ try
         % Restore dots in each part
         parts = cellfun(@(x) strrep(x, '_0x2E_', '.'), parts, 'UniformOutput', false);
 
-        % Build relative path
-        if (~isempty(parts))
+        % Build relative path (only plain names: no .., no separators)
+        if (~isempty(parts) && all(cellfun(@safefilename_, parts)))
             relpath = fullfile(parts{:});
             targetpath = fullfile(exportroot, relpath);
 
@@ -758,22 +762,40 @@ fclose(fid);
 
 % --------------------------------------------------------------------------
 function createlink(target, linkname)
-% Create a symbolic link (platform-dependent)
+% Create a symbolic link (platform-dependent); the names are quoted for the shell, or
+% refused where cmd.exe cannot quote them, as they may come from a downloaded document
 
-if (ispc)
+if (exist('symlink', 'builtin'))      % Octave: no shell
+    try
+        symlink(target, linkname);
+    catch
+    end
+elseif (ispc)
+    if (any(ismember([target linkname], '"%!^&|<>')))
+        warning('neuroj:unsafename', 'not linking "%s": the name holds a character cmd.exe cannot quote', linkname);
+        return
+    end
     [status, ~] = system(['mklink "' linkname '" "' target '"']);
     if (status ~= 0)
         [status, ~] = system(['mklink /D "' linkname '" "' target '"']);
-        %         if (status ~= 0)
-        %             copyfile(target, linkname);
-        %         end
     end
 else
-    [status, ~] = system(['ln -s "' target '" "' linkname '"']);
-    %     if (status ~= 0)
-    %         copyfile(target, linkname);
-    %     end
+    [status, ~] = system(['ln -s -- ' shquote_(target) ' ' shquote_(linkname)]);
 end
+
+% --------------------------------------------------------------------------
+function s = shquote_(s)
+% a POSIX shell word holding s literally: single-quoted, each ' written as '\''
+
+s = ['''' strrep(s, '''', '''\''''') ''''];
+
+% --------------------------------------------------------------------------
+function tf = safefilename_(name)
+% whether a key of a downloaded dataset is a plain file or folder name to export: not
+% empty, . or .., and without path separators, a drive colon or NUL
+
+tf = ischar(name) && ~isempty(name) && ~strcmp(name, '.') && ~strcmp(name, '..') && ...
+    ~any(ismember(name, ['/\:' char(0)]));
 
 % --------------------------------------------------------------------------
 function tf = myendswith(str, suffix)
