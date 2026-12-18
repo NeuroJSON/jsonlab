@@ -20,10 +20,16 @@ jobs:
         with:
           submodules: 'recursive'
       - name: Install dependencies
+        timeout-minutes: 45   # (a from-source build must not hold the runner for hours)
         run: |
           [[ "$RUNNER_OS" == "Linux" ]] && sudo apt-get update && sudo apt-get install -y octave
           if [[ "$RUNNER_OS" == "macOS" ]]; then
-            brew install octave
+            # Homebrew no longer supports Intel macOS (Sept 2026): brew builds Octave from source
+            # for hours and fails; conda-forge has prebuilt osx-64 and osx-arm64 packages
+            [[ "$(uname -m)" == "arm64" ]] && MMARCH=osx-arm64 || MMARCH=osx-64
+            curl -Ls --retry 3 https://micro.mamba.pm/api/micromamba/$MMARCH/latest | tar -xj -C "$RUNNER_TEMP" bin/micromamba
+            MAMBA_ROOT_PREFIX="$HOME/mamba" "$RUNNER_TEMP/bin/micromamba" create -y -q -p "$HOME/octave" -c conda-forge octave=10.3
+            echo "$HOME/octave/bin" >> $GITHUB_PATH
           fi
           if [[ "$RUNNER_OS" == "Windows" ]]; then
             curl --retry 3 -kL http://cdimage.debian.org/mirror/gnu.org/gnu/octave/windows/octave-10.3.0-w64-64.7z --output octave_10.3.0.7z
